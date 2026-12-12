@@ -35,7 +35,7 @@ def note_to_midi(note):
     if not isinstance(note, str):
         raise ValueError("Nota metin olmalıdır.")
     s = note.strip().upper().replace("♯", "#").replace("♭", "B")
-    m = re.fullmatch(r"([A-ZÇĞİÖŞÜ]+#?|[A-G]B?)(-?\\d+)", s)
+    m = re.fullmatch(r"([A-ZÇĞİÖŞÜ]+#?|[A-G]B?)(-?\d+)", s)
     if not m:
         raise ValueError(f"'{note}' okunamadı. Örnek: Si3, Do4, Fa#4 veya C4.")
     name, octave_text = m.groups()

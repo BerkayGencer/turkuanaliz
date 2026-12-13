@@ -130,25 +130,25 @@ if st.button("Analizi hesapla", type="primary"):
         rank_map = {pitch: i + 1 for i, pitch in enumerate(unique_pitches)}
         df["pitch_rank"] = df["midi"].map(rank_map)
         df["weighted_value"] = df["pitch_rank"] * df["duration"]
-# Pest - Orta - Tiz sınıflandırması
-pitch_min = df["midi"].min()
-pitch_max = df["midi"].max()
-pitch_range = pitch_max - pitch_min
+        # Pest - Orta - Tiz sınıflandırması
+        pitch_min = df["midi"].min()
+        pitch_max = df["midi"].max()
+        pitch_range = pitch_max - pitch_min
 
-if pitch_range == 0:
-    df["register"] = "Orta"
-else:
-    lower_limit = pitch_min + pitch_range / 3
-    upper_limit = pitch_min + 2 * pitch_range / 3
+        if pitch_range == 0:
+            df["register"] = "Orta"
+        else:
+            lower_limit = pitch_min + pitch_range / 3
+            upper_limit = pitch_min + 2 * pitch_range / 3
 
-    def classify_register(pitch):
-        if pitch <= lower_limit:
-            return "Pest"
-        elif pitch <= upper_limit:
-            return "Orta"
-        return "Tiz"
+            def classify_register(pitch):
+                if pitch <= lower_limit:
+                    return "Pest"
+                elif pitch <= upper_limit:
+                    return "Orta"
+                return "Tiz"
 
-    df["register"] = df["midi"].apply(classify_register)
+            df["register"] = df["midi"].apply(classify_register)
 
         # Sözcüklerin tema sözlükleriyle eşleştirilmesi
         def themes_for_word(word):

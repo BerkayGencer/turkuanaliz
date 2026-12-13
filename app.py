@@ -187,7 +187,38 @@ else:
             }), include_groups=False)
             .reset_index(drop=True)
         )
-        st.markdown("**Kelime bazında süre ağırlıklı ezgisel ortalama**")
+register_order = ["Pest", "Orta", "Tiz"]
+
+register_duration = df.pivot_table(
+    index="word",
+    columns="register",
+    values="duration",
+    aggfunc="sum",
+    fill_value=0
+)
+
+for category in register_order:
+    if category not in register_duration.columns:
+        register_duration[category] = 0
+
+register_duration = register_duration[register_order]
+
+register_percent = (
+    register_duration.div(
+        register_duration.sum(axis=1), axis=0
+    ) * 100
+)
+
+register_percent.columns = [
+    f"{category} (%)" for category in register_order
+]
+
+word_summary = word_summary.merge(
+    register_percent.reset_index(),
+    on="word",
+    how="left"
+)       
+st.markdown("**Kelime bazında süre ağırlıklı ezgisel ortalama**")
         st.dataframe(word_summary.round(3), use_container_width=True, hide_index=True)
         if not word_summary.empty:
             chart_df = word_summary.set_index("word")[["Süre ağırlıklı ortalama"]]

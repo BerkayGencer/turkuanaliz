@@ -187,22 +187,37 @@ if st.button("Analizi hesapla", type="primary"):
             }), include_groups=False)
             .reset_index(drop=True)
         )
-register_order = ["Pest", "Orta", "Tiz"]
+        register_order = ["Pest", "Orta", "Tiz"]
 
-register_duration = df.pivot_table(
-    index="word",
-    columns="register",
-    values="duration",
-    aggfunc="sum",
-    fill_value=0
-)
+        register_duration = df.pivot_table(
+            index="word",
+            columns="register",
+            values="duration",
+            aggfunc="sum",
+            fill_value=0
+        )
 
-for category in register_order:
-    if category not in register_duration.columns:
-        register_duration[category] = 0
+        for category in register_order:
+            if category not in register_duration.columns:
+                register_duration[category] = 0
 
-register_duration = register_duration[register_order]
+        register_duration = register_duration[register_order]
 
+        register_percent = (
+            register_duration.div(
+                register_duration.sum(axis=1), axis=0
+            ) * 100
+        )
+
+        register_percent.columns = [
+            f"{category} (%)" for category in register_order
+        ]
+
+        word_summary = word_summary.merge(
+            register_percent.reset_index(),
+            on="word",
+            how="left"
+        )
 register_percent = (
     register_duration.div(
         register_duration.sum(axis=1), axis=0

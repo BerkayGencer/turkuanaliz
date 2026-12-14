@@ -8,7 +8,7 @@ import streamlit as st
 
 st.set_page_config(page_title="TürküAnaliz · MusicXML", page_icon="🎼", layout="wide")
 st.title("🎼 TürküAnaliz")
-st.caption("MusicXML üzerinden makam tespiti, pest–tiz derece ataması ve metin tabanlı tematik kelime ezgi analizi")
+st.caption("MusicXML üzerinden makam tespiti, pest–tiz derece ataması, tematik sınıflandırma ve temasal ezgi dağılımı")
 
 # ------------------------------------------------------------
 # 1. Nota ve Perde Yardımcıları (Pesten Tize Sıralama)
@@ -87,7 +87,7 @@ def sort_notes_low_to_high(notes: list[str]) -> list[str]:
 
 
 # ------------------------------------------------------------
-# 2. Türkçe Normalizasyon ve Metin Ayrıştırma
+# 2. Türkçe Normalizasyon (a/â, i/î, u/û Denklik Dönüşümü)
 # ------------------------------------------------------------
 COMMON_TR_SUFFIXES = (
     "iyorum", "iyor", "uyor", "üyor", "urum", "ürüm",
@@ -103,9 +103,18 @@ COMMON_TR_SUFFIXES = (
     "a", "e", "i", "u",
 )
 
+CIRCUMFLEX_MAP = str.maketrans({
+    "â": "a", "Â": "a",
+    "î": "i", "Î": "i",
+    "û": "u", "Û": "u",
+    "ê": "e", "Ê": "e",
+    "ô": "o", "Ô": "o",
+})
+
 
 def normalize_text(value: object) -> str:
-    text = str(value).replace("İ", "i").replace("I", "ı")
+    text = str(value).translate(CIRCUMFLEX_MAP)
+    text = text.replace("İ", "i").replace("I", "ı")
     text = (
         text.replace("Ţ", "t")
         .replace("ţ", "t")
@@ -118,8 +127,7 @@ def normalize_text(value: object) -> str:
 
 
 def tokenize_letters_only(value: object) -> list[str]:
-    """Noktalama işaretlerini temizler, Türkçe harfleri koruyarak kelimeleri çıkarır."""
-    cleaned = re.sub(r"[^a-zA-ZçğıöşüÇĞİÖŞÜâîûÂÎÛ']+", " ", str(value))
+    cleaned = re.sub(r"[^a-zA-ZçğıöşüÇĞİÖŞÜâîûêôÂÎÛÊÔ']+", " ", str(value))
     words = []
     for w in cleaned.split():
         w_clean = w.strip("'")
@@ -210,7 +218,6 @@ MAKAM_PROFILES = {
 # 4. MusicXML Ayrıştırıcı ve Karakter-Nota Hizalama Motoru
 # ------------------------------------------------------------
 def parse_musicxml_notes_and_syllables(uploaded_file) -> tuple[pd.DataFrame, dict]:
-    """MusicXML/MXL dosyasından nota, ölçü, süre ve ham hece dizisini çıkarır."""
     raw = uploaded_file.getvalue()
     if uploaded_file.name.lower().endswith(".mxl"):
         with zipfile.ZipFile(BytesIO(raw), "r") as zf:
@@ -297,7 +304,7 @@ def parse_musicxml_notes_and_syllables(uploaded_file) -> tuple[pd.DataFrame, dic
                 if text_el is not None and text_el.text:
                     raw_syl = text_el.text.strip()
 
-            clean_syl = re.sub(r"[^a-zA-ZçğıöşüÇĞİÖŞÜâîûÂÎÛ]", "", raw_syl)
+            clean_syl = re.sub(r"[^a-zA-ZçğıöşüÇĞİÖŞÜâîûêôÂÎÛÊÔ]", "", raw_syl)
             norm_syl = normalize_text(clean_syl)
 
             event_idx += 1
@@ -375,10 +382,6 @@ def align_selected_words_to_xml(
     selected_words: list[str],
     word_theme_map: dict[str, str],
 ) -> pd.DataFrame:
-    """
-    MusicXML'deki ham heceleri kesintisiz karakter akışına dönüştürür ve
-    kullanıcının işaretlediği tam kelimeleri tüm geçişleriyle nota olaylarına eşler.
-    """
     char_stream_parts: list[str] = []
     char_to_row_idx: list[int] = []
 
@@ -394,7 +397,7 @@ def align_selected_words_to_xml(
 
     aligned_records = []
     for display_word in selected_words:
-        norm_target = normalize_text(re.sub(r"[^a-zA-ZçğıöşüÇĞİÖŞÜâîûÂÎÛ]", "", display_word))
+        norm_target = normalize_text(re.sub(r"[^a-zA-ZçğıöşüÇĞİÖŞÜâîûêôÂÎÛÊÔ]", "", display_word))
         if not norm_target:
             continue
 
@@ -408,7 +411,6 @@ def align_selected_words_to_xml(
             end_pos = pos + len(norm_target) - 1
             matched_row_indices = sorted(set(char_to_row_idx[pos : end_pos + 1]))
 
-            # Kelimenin son hecesinden hemen sonra gelen melismatik (hecesiz '~') uzatma notalarını da dahil et
             last_idx = matched_row_indices[-1]
             next_idx = last_idx + 1
             while next_idx < len(df_notes) and df_notes.loc[next_idx, "norm_syllable"] == "":
@@ -420,7 +422,7 @@ def align_selected_words_to_xml(
                 note_row["word"] = display_word
                 note_row["norm_word"] = norm_target
                 note_row["occurrence"] = occ_num
-                note_row["Tema"] = word_theme_map.get(norm_target, "Seçili Kelime")
+                note_row["Tema"] = word_theme_map.get(norm_target, "Genel / Diğer")
                 aligned_records.append(note_row)
 
             search_start = pos + len(norm_target)
@@ -502,20 +504,53 @@ def detect_makam_from_xml(meta: dict) -> tuple[str, list[dict]]:
 
 
 # ------------------------------------------------------------
-# 5. Varsayılan Tematik Sözlük (Otomatik Öneri İşaretlemesi İçin)
+# 5. Varsayılan Tematik Sözlük ve Otomatik Tema Sınıflandırıcı
 # ------------------------------------------------------------
 DEFAULT_THEMATIC_ROWS = [
-    {"Tema": "Sevgi / Aşk", "Ana sözcük": "sevgi", "Biçimler": "sevgi, sevgim, sevgisi, sevdi, sevdim, sevdiğim, sevdiğini, seviyorum, severim, seversin"},
+    {"Tema": "Sevgi / Aşk", "Ana sözcük": "sevgi", "Biçimler": "sevgi, sevgim, sevgisi, sevdi, sevdim, sevdiğim, sevdiğini, seviyorum, severim, seversin, gül, gülüm, gülü"},
     {"Tema": "Sevgi / Aşk", "Ana sözcük": "aşk", "Biçimler": "aşk, aşkı, aşkım, aşkın, aşkla, aşkına, aşktan"},
     {"Tema": "Sevgi / Aşk", "Ana sözcük": "yâr", "Biçimler": "yâr, yârim, yârimi, yârin, yar, yarim, yarimi, yarin, yari"},
     {"Tema": "Sevgi / Aşk", "Ana sözcük": "yanmak", "Biçimler": "yanarım, yanarsın, yandım, yanıyorum, yanmasın"},
-    {"Tema": "Ayrılık / Hasret", "Ana sözcük": "ayrılık", "Biçimler": "ayrılık, ayrıldım, ayrıldık, ayrılığın, hasret, hasretim, yitirdim"},
-    {"Tema": "Ayrılık / Hasret", "Ana sözcük": "gitmek", "Biçimler": "gittin, gitti, gittim, gidiyorum, elveda"},
-    {"Tema": "Doğa", "Ana sözcük": "dağ", "Biçimler": "dağ, dağlar, dağların, gül, gülüm, çiçek, turna, dere"},
-    {"Tema": "Gurbet / Sıla", "Ana sözcük": "gurbet", "Biçimler": "gurbet, gurbette, gurbetin, sıla, sılam, diyar"},
+    {"Tema": "Ayrılık / Özlem", "Ana sözcük": "hasret", "Biçimler": "hasret, hasretim, hasretin, hasreti, özlem, özledim, özlemin, ayrılık, ayrıldım, ayrıldık, ayrılığın, yitirdim, yitirdin"},
+    {"Tema": "Ayrılık / Özlem", "Ana sözcük": "gitmek", "Biçimler": "gittin, gitti, gittim, gidiyorum, elveda, kalmak, kaldım"},
+    {"Tema": "Doğa", "Ana sözcük": "dağ", "Biçimler": "dağ, dağlar, dağların, çiçek, turna, dere, bağ, bağlar, bağlarında, su, rüzgar, yel, bahar"},
+    {"Tema": "Gurbet / Sıla", "Ana sözcük": "gurbet", "Biçimler": "gurbet, gurbette, gurbetin, sıla, sılam, diyar, yol, yollar"},
     {"Tema": "İnanç / Sabır", "Ana sözcük": "Allah", "Biçimler": "allah, allahtan, hak, hakk, pir, nefes, dua, sabır, zülüm, zulüm"},
-    {"Tema": "Ölüm", "Ana sözcük": "ölüm", "Biçimler": "ölüm, ölüme, öldüm, öldü, mezar, ecel"},
+    {"Tema": "Ölüm", "Ana sözcük": "ölüm", "Biçimler": "ölüm, ölüme, öldüm, öldü, mezar, ecel, fani"},
 ]
+
+FALLBACK_THEME_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "Sevgi / Aşk": ("sev", "ask", "yar", "gul", "canan", "gonul", "sevdali", "vuslat", "buse", "busen"),
+    "Ayrılık / Özlem": ("hasret", "ozle", "ayril", "yitir", "hicran", "figan", "agla", "gozyas", "acim", "aci", "keder", "dert"),
+    "Gurbet / Sıla": ("gurbet", "sila", "diyar", "yolcu", "uzak", "memleket", "il"),
+    "Doğa": ("dag", "cicek", "turna", "dere", "bag", "bahce", "orman", "deniz", "irmak", "kar", "boran", "ruzgar"),
+    "İnanç / Sabır": ("allah", "hak", "pir", "sabir", "dua", "kader", "kismet", "medet", "insaf"),
+    "Ölüm": ("olum", "olmek", "oldu", "oldum", "mezar", "kabir", "toprak", "kara", "fani"),
+}
+
+
+def classify_word_theme(word: str, dict_df: pd.DataFrame) -> str:
+    """Kelimeyi önce tematik sözlüğe, eşleşmezse çağrışım/kök kurallarına göre sınıflandırır."""
+    nw = normalize_text(word)
+    if not nw:
+        return "Genel / Diğer"
+
+    for _, drow in dict_df.fillna("").iterrows():
+        tema = str(drow.get("Tema", "")).strip() or "Genel / Diğer"
+        ana = str(drow.get("Ana sözcük", "")).strip()
+        bicimler = [b.strip() for b in str(drow.get("Biçimler", "")).split(",") if b.strip()]
+        for f in bicimler + ([ana] if ana else []):
+            nf = normalize_text(re.sub(r"[^a-zA-ZçğıöşüÇĞİÖŞÜâîûêôÂÎÛÊÔ]", "", f))
+            if nf and form_matches_token(nf, nw):
+                return tema
+
+    for tema, roots in FALLBACK_THEME_KEYWORDS.items():
+        for rt in roots:
+            if nw.startswith(rt) or rt in nw:
+                return tema
+
+    return "Genel / Diğer"
+
 
 if "dict_df" not in st.session_state:
     st.session_state.dict_df = pd.DataFrame(DEFAULT_THEMATIC_ROWS)
@@ -532,11 +567,11 @@ if "scale_notes_ordered" not in st.session_state:
 
 
 # ------------------------------------------------------------
-# Kenar Çubuğu: Tematik Sözlük Yönetimi (Öneri İşaretleme Yardımcısı)
+# Kenar Çubuğu: Tematik Sözlük Yönetimi
 # ------------------------------------------------------------
 with st.sidebar:
-    st.header("Tematik Öneri Sözlüğü")
-    st.caption("Yapıştırdığınız türkü sözlerindeki kelimeler bu sözlükle eşleşirse kutucuklarda otomatik işaretli önerilir.")
+    st.header("Tematik Sınıflandırma Sözlüğü")
+    st.caption("Kelimeler tema ve biçimlere göre sınıflandırılır; sözlükte olmayanlar otomatik temaya atanır.")
     edited_dict = st.data_editor(
         st.session_state.dict_df,
         num_rows="dynamic",
@@ -657,19 +692,19 @@ if st.session_state.xml_notes_df is not None and st.session_state.xml_meta is no
     st.dataframe(deg_df, use_container_width=True, hide_index=True)
 
     # ------------------------------------------------------------
-    # ADIM 3: Türkü Sözleri Metin Girişi ve Kelime Seçimi
+    # ADIM 3: Türkü Sözleri, Tematik Sınıflandırma ve Ezgi Analizi
     # ------------------------------------------------------------
-    st.header("3. Türkü Sözlerinden Kelime Seçimi ve Ezgisel Analiz")
+    st.header("3. Türkü Sözlerinden Kelime Seçimi ve Tematik Sınıflandırma")
 
     lyrics_input = st.text_area(
-        "Türkü sözlerini buraya yapıştırın (doğru kelime sınırları bu metinden alınır)",
-        placeholder="Örn:\nGesi bağlarında dolanıyorum\nYitirdim yârimi aman aranıyorum...",
+        "Türkü sözlerini buraya yapıştırın",
+        placeholder="Örn:\nGesi bağlarında dolanıyorum\nYitirdim yârimi, hasretim sana gülüm...",
         height=150,
         key="lyrics_text_area",
     )
 
     if not lyrics_input.strip():
-        st.info("Yukarıdaki kutuya türkü sözlerini yapıştırdığınızda kelimeler tespit edilip seçim kutucukları halinde listelenecektir.")
+        st.info("Yukarıdaki kutuya türkü sözlerini yapıştırdığınızda kelimeler tespit edilip tematik sınıflandırma ve seçim kutucukları listelenecektir.")
     else:
         raw_tokens = tokenize_letters_only(lyrics_input)
         unique_words: list[str] = []
@@ -681,53 +716,48 @@ if st.session_state.xml_notes_df is not None and st.session_state.xml_meta is no
                 unique_words.append(tok)
 
         dict_active = st.session_state.dict_df.fillna("")
-        suggested_theme_map: dict[str, str] = {}
+        available_themes = sorted({
+            str(r.get("Tema", "")).strip()
+            for _, r in dict_active.iterrows()
+            if str(r.get("Tema", "")).strip()
+        } | {"Sevgi / Aşk", "Ayrılık / Özlem", "Gurbet / Sıla", "Doğa", "İnanç / Sabır", "Ölüm", "Genel / Diğer"})
+
+        auto_theme_map: dict[str, str] = {}
+        for uw in unique_words:
+            nuw = normalize_text(uw)
+            auto_theme_map[nuw] = classify_word_theme(uw, dict_active)
+
+        st.markdown("#### Kelime Seçimi ve Tematik Sınıflandırma")
+        st.caption("Her kelime otomatik temasına göre etiketlenir; analiz etmek istediğiniz kelimeleri işaretleyebilir ve temasını isterseniz değiştirebilirsiniz.")
+
+        selected_words: list[str] = []
+        word_theme_overrides: dict[str, str] = {}
 
         for uw in unique_words:
             nuw = normalize_text(uw)
-            matched_labels = set()
-            for _, drow in dict_active.iterrows():
-                tema = str(drow.get("Tema", "")).strip() or "Tema"
-                ana = str(drow.get("Ana sözcük", "")).strip()
-                bicimler = [b.strip() for b in str(drow.get("Biçimler", "")).split(",") if b.strip()]
-                all_forms = bicimler + ([ana] if ana else [])
-                for f in all_forms:
-                    nf = normalize_text(re.sub(r"[^a-zA-ZçğıöşüÇĞİÖŞÜâîûÂÎÛ]", "", f))
-                    if nf and form_matches_token(nf, nuw):
-                        matched_labels.add(f"{tema} ({ana})" if ana else tema)
-            if matched_labels:
-                suggested_theme_map[nuw] = ", ".join(sorted(matched_labels))
-
-        st.markdown("#### Analiz Edilecek Kelimeleri İşaretleyin")
-        st.caption("Tematik sözlükle eşleşen kelimeler otomatik işaretli gelir; istediğiniz kelimeleri ekleyip çıkarabilirsiniz.")
-
-        col_btn1, col_btn2, _ = st.columns([1.2, 1.2, 4])
-        with col_btn1:
-            if st.button("Yalnızca tematik önerileri seç"):
-                for uw in unique_words:
-                    nuw = normalize_text(uw)
-                    st.session_state[f"chk_word_{nuw}"] = nuw in suggested_theme_map
-        with col_btn2:
-            if st.button("Tüm seçimleri temizle"):
-                for uw in unique_words:
-                    nuw = normalize_text(uw)
-                    st.session_state[f"chk_word_{nuw}"] = False
-
-        selected_words: list[str] = []
-        n_cols = 4
-        cols = st.columns(n_cols)
-        for idx, uw in enumerate(unique_words):
-            nuw = normalize_text(uw)
-            is_suggested = nuw in suggested_theme_map
+            default_theme = auto_theme_map[nuw]
             chk_key = f"chk_word_{nuw}"
-            if chk_key not in st.session_state:
-                st.session_state[chk_key] = is_suggested
+            sel_theme_key = f"theme_sel_{nuw}"
 
-            label_text = f"**{uw}** ({suggested_theme_map[nuw]})" if is_suggested else uw
-            with cols[idx % n_cols]:
-                checked = st.checkbox(label_text, key=chk_key)
-                if checked:
-                    selected_words.append(uw)
+            if chk_key not in st.session_state:
+                st.session_state[chk_key] = default_theme != "Genel / Diğer"
+            if sel_theme_key not in st.session_state or st.session_state[sel_theme_key] not in available_themes:
+                st.session_state[sel_theme_key] = default_theme
+
+            c_chk, c_thm = st.columns([1.4, 1.6])
+            with c_chk:
+                checked = st.checkbox(f"**{uw}**", key=chk_key)
+            with c_thm:
+                chosen_t = st.selectbox(
+                    f"{uw} teması",
+                    options=available_themes,
+                    key=sel_theme_key,
+                    label_visibility="collapsed",
+                )
+
+            if checked:
+                selected_words.append(uw)
+                word_theme_overrides[nuw] = chosen_t
 
         if not selected_words:
             st.warning("Analiz için yukarıdaki kutucuklardan en az bir kelime işaretleyin.")
@@ -742,7 +772,7 @@ if st.session_state.xml_notes_df is not None and st.session_state.xml_meta is no
                 approx = note_to_midi_approx(ck)
                 return min(midi_pairs, key=lambda pair: abs(pair[0] - approx))[1]
 
-            df_aligned = align_selected_words_to_xml(df_notes_xml, selected_words, suggested_theme_map)
+            df_aligned = align_selected_words_to_xml(df_notes_xml, selected_words, word_theme_overrides)
 
             if df_aligned.empty:
                 st.warning(
@@ -754,15 +784,15 @@ if st.session_state.xml_notes_df is not None and st.session_state.xml_meta is no
                 df_aligned["standart_konum_0_1"] = (df_aligned["sayi_derecesi"] - 1) / deg_span
                 df_aligned["standart_konum_pct"] = df_aligned["standart_konum_0_1"] * 100.0
 
-                # Seçili kelimelerin bütünü üzerinden genel sayısal özet
                 all_tot_dur = df_aligned["duration"].sum()
                 overall_avg_deg = float((df_aligned["sayi_derecesi"] * df_aligned["duration"]).sum() / max(all_tot_dur, 1e-6))
                 overall_avg_pct = float((df_aligned["standart_konum_pct"] * df_aligned["duration"]).sum() / max(all_tot_dur, 1e-6))
 
-                m1, m2, m3 = st.columns(3)
-                m1.metric("İşaretli Kelime / Geçiş Sayısı", f"{df_aligned['word'].nunique()} kelime · {df_aligned[['word', 'occurrence']].drop_duplicates().shape[0]} geçiş")
-                m2.metric("Seçili Kelimeler Genel Ort. Derece (1..N)", f"{overall_avg_deg:.2f}")
-                m3.metric("Seçili Kelimeler Genel Ort. Konum (%)", f"%{overall_avg_pct:.1f}")
+                m1, m2, m3, m4 = st.columns(4)
+                m1.metric("İşaretli Kelime", f"{df_aligned['word'].nunique()} kelime")
+                m2.metric("Tema Sayısı", f"{df_aligned['Tema'].nunique()} tema")
+                m3.metric("Genel Ort. Derece (1..N)", f"{overall_avg_deg:.2f}")
+                m4.metric("Genel Ort. Konum (%)", f"%{overall_avg_pct:.1f}")
 
                 occ_records = []
                 for (nw, w_raw, occ, tema), grp in df_aligned.groupby(
@@ -793,7 +823,7 @@ if st.session_state.xml_notes_df is not None and st.session_state.xml_meta is no
                     occ_records.append({
                         "Geçiş (#)": int(occ),
                         "Seçili Kelime": w_raw,
-                        "Kategori / Tema": tema,
+                        "Tema": tema,
                         "Ort. Sayısal Değer (1..N)": round(w_avg_deg, 2),
                         "Ort. Konum (%)": round(w_avg_pct, 1),
                         "İlk Derece": int(first_deg),
@@ -804,10 +834,10 @@ if st.session_state.xml_notes_df is not None and st.session_state.xml_meta is no
                         "Nota Dizisi": " → ".join(grp["note"].tolist()),
                     })
 
-                occ_summary_df = pd.DataFrame(occ_records).sort_values(["Seçili Kelime", "Geçiş (#)"])
+                occ_summary_df = pd.DataFrame(occ_records).sort_values(["Tema", "Seçili Kelime", "Geçiş (#)"])
 
                 word_summary_df = (
-                    occ_summary_df.groupby(["Seçili Kelime", "Kategori / Tema"], as_index=False)
+                    occ_summary_df.groupby(["Tema", "Seçili Kelime"], as_index=False)
                     .agg(
                         Ort_Sayisal_Deger=("Ort. Sayısal Değer (1..N)", "mean"),
                         Ort_Konum_Pct=("Ort. Konum (%)", "mean"),
@@ -816,6 +846,44 @@ if st.session_state.xml_notes_df is not None and st.session_state.xml_meta is no
                         Baskin_Hareket=("Ses Hareket Yönü", lambda s: s.mode().iloc[0] if not s.mode().empty else s.iloc[0]),
                     )
                     .round({"Ort_Sayisal_Deger": 2, "Ort_Konum_Pct": 1, "Toplam_Sure": 2})
+                )
+
+                # Temasal Dağılım Özeti (Süre Ağırlıklı)
+                theme_dist_rows = []
+                for tema_name, t_grp in df_aligned.groupby("Tema"):
+                    t_dur = float(t_grp["duration"].sum())
+                    t_avg_deg = float((t_grp["sayi_derecesi"] * t_grp["duration"]).sum() / max(t_dur, 1e-6))
+                    t_avg_pct = float((t_grp["standart_konum_pct"] * t_grp["duration"]).sum() / max(t_dur, 1e-6))
+                    t_occ_df = occ_summary_df[occ_summary_df["Tema"] == tema_name]
+                    baskin_yon = (
+                        t_occ_df["Ses Hareket Yönü"].mode().iloc[0]
+                        if not t_occ_df.empty and not t_occ_df["Ses Hareket Yönü"].mode().empty
+                        else "-"
+                    )
+                    kelimeler_str = ", ".join(sorted(t_grp["word"].unique().tolist()))
+                    theme_dist_rows.append({
+                        "Tema": tema_name,
+                        "Kelimeler": kelimeler_str,
+                        "Kelime Sayısı": int(t_grp["word"].nunique()),
+                        "Geçiş Sayısı": int(t_occ_df["Geçiş (#)"].count()),
+                        "Toplam Süre (vuruş)": round(t_dur, 2),
+                        "Süre Payı (%)": round((t_dur / max(float(all_tot_dur), 1e-6)) * 100.0, 1),
+                        "Ort. Sayısal Değer (1..N)": round(t_avg_deg, 2),
+                        "Ort. Konum (%)": round(t_avg_pct, 1),
+                        "Baskın Ses Hareketi": baskin_yon,
+                    })
+
+                theme_dist_df = pd.DataFrame(theme_dist_rows).sort_values(
+                    "Ort. Sayısal Değer (1..N)", ascending=False
+                )
+
+                st.markdown("### Temasal Dağılım (Sayısal Ezgi Analizi Sonuçlarına Göre)")
+                st.dataframe(theme_dist_df, use_container_width=True, hide_index=True)
+
+                st.markdown("#### Temalara Göre Ortalama Sayısal Değer Karşılaştırması (Pest → Tiz)")
+                st.bar_chart(
+                    theme_dist_df.set_index("Tema")[["Ort. Sayısal Değer (1..N)"]],
+                    height=220,
                 )
 
                 st.markdown("### Seçili Kelimelerin Ortalama Sayısal Değerleri (Pest → Tiz)")
@@ -839,22 +907,23 @@ if st.session_state.xml_notes_df is not None and st.session_state.xml_meta is no
                     ]
                     avg_val = occ_summary_df[occ_summary_df["Seçili Kelime"] == tw]["Ort. Sayısal Değer (1..N)"].mean()
                     dir_label = occ_summary_df[occ_summary_df["Seçili Kelime"] == tw]["Ses Hareket Yönü"].iloc[0]
+                    tema_label = sub["Tema"].iloc[0]
 
-                    st.subheader(f"🎵 '{tw}' — Ortalama Değer: {avg_val:.2f} | {dir_label}")
+                    st.subheader(f"🎵 '{tw}' [{tema_label}] — Ortalama Değer: {avg_val:.2f} | {dir_label}")
                     chart_df = sub.set_index("Adım / Hece")[["sayi_derecesi"]]
                     chart_df = chart_df.rename(columns={"sayi_derecesi": "Sayısal Derece (Pest → Tiz)"})
                     st.line_chart(chart_df, height=220)
 
                     st.dataframe(
-                        sub[["measure", "occurrence", "raw_syllable", "note", "sayi_derecesi", "standart_konum_pct", "duration"]],
+                        sub[["measure", "occurrence", "Tema", "raw_syllable", "note", "sayi_derecesi", "standart_konum_pct", "duration"]],
                         use_container_width=True,
                         hide_index=True,
                     )
 
                 st.download_button(
-                    "Seçili kelimelerin sayısal değer ve hareket tablosunu indir (CSV)",
+                    "Temasal dağılım ve kelime analiz tablosunu indir (CSV)",
                     data=occ_summary_df.to_csv(index=False).encode("utf-8-sig"),
-                    file_name="turkuanaliz_secili_kelime_analizi.csv",
+                    file_name="turkuanaliz_temasal_dagilim_analizi.csv",
                     mime="text/csv",
                 )
 else:

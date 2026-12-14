@@ -5,10 +5,11 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
+import pandas as pd
 import streamlit as st
 
 st.set_page_config(
-    page_title="TürküAnaliz — Makam, Seyir ve Tematik Analiz",
+    page_title="TürküAnaliz — Makam, Seyir ve Tematik Kontur Analizi",
     page_icon="🎵",
     layout="wide",
 )
@@ -22,6 +23,7 @@ class NoteEvent:
     duration: float
     beat_strength: float = 1.0
     interval_from_prev: Optional[float] = None
+    lyric: str = ""
 
 
 @dataclass
@@ -182,67 +184,116 @@ def stem_variants(stem: str) -> List[str]:
     return list(variants)
 
 
-def classify_lyrics_themes(
-    lyrics_text: str,
-    lexicon: Dict[str, ThemeRule],
-) -> Tuple[List[Dict], List[Dict], List[str]]:
-    lines = [ln.strip() for ln in lyrics_text.splitlines() if ln.strip()]
-    theme_hits: Dict[str, List[str]] = {t: [] for t in lexicon}
-    theme_hits["Otomatik Tema"] = []
-    ambiguity_warnings: List[str] = []
-    token_records: List[Dict] = []
+def suggest_themes_for_word(word: str, lexicon: Dict[str, ThemeRule]) -> Tuple[List[str], List[str]]:
+    norm = normalize_tr_word(word)
+    matched: List[str] = []
+    amb_notes: List[str] = []
+    if len(norm) < 2:
+        return ["Otomatik Tema"], amb_notes
 
+    for theme_name, rule in lexicon.items():
+        for stem in rule.stems:
+            for var in stem_variants(stem):
+                if norm == var or norm.startswith(var):
+                    if theme_name not in matched:
+                        matched.append(theme_name)
+                    if stem in rule.ambiguity_notes and rule.ambiguity_notes[stem] not in amb_notes:
+                        amb_notes.append(rule.ambiguity_notes[stem])
+                    break
+
+    if not matched:
+        return ["Otomatik Tema"], amb_notes
+    return matched, amb_notes
+
+
+def extract_words_from_lyrics(lyrics_text: str) -> List[Tuple[int, int, str]]:
+    items: List[Tuple[int, int, str]] = []
+    pos = 0
+    lines = lyrics_text.splitlines()
     for line_idx, line in enumerate(lines, start=1):
-        raw_tokens = re.findall(r"[A-Za-zçğıöşüÇĞİÖŞÜâîûÂÎÛ]+", line)
-        for tok in raw_tokens:
-            norm = normalize_tr_word(tok)
-            if len(norm) < 2:
-                continue
+        for tok in re.findall(r"[A-Za-zçğıöşüÇĞİÖŞÜâîûÂÎÛ-]+", line):
+            clean = tok.strip("-")
+            if len(normalize_tr_word(clean)) >= 2:
+                pos += 1
+                items.append((pos, line_idx, clean))
+    return items
 
-            matched_themes: List[str] = []
-            for theme_name, rule in lexicon.items():
-                for stem in rule.stems:
-                    for var in stem_variants(stem):
-                        if norm == var or norm.startswith(var):
-                            if theme_name not in matched_themes:
-                                matched_themes.append(theme_name)
-                            theme_hits[theme_name].append(tok)
-                            if stem in rule.ambiguity_notes:
-                                msg = f"Satır {line_idx} ({tok}): {rule.ambiguity_notes[stem]}"
-                                if msg not in ambiguity_warnings:
-                                    ambiguity_warnings.append(msg)
-                            break
 
-            if not matched_themes:
-                matched_themes = ["Otomatik Tema"]
-                theme_hits["Otomatik Tema"].append(tok)
+def build_word_contour_dataframe(
+    lyrics_text: str,
+    notes: List[NoteEvent],
+    lexicon: Dict[str, ThemeRule],
+    approved_map: Dict[str, str],
+) -> Tuple[pd.DataFrame, List[str]]:
+    words = extract_words_from_lyrics(lyrics_text)
+    amb_warnings: List[str] = []
+    rows: List[Dict] = []
 
-            token_records.append(
-                {
-                    "Satır": line_idx,
-                    "Sözcük": tok,
-                    "Atanan Tema(lar)": ", ".join(matched_themes),
-                }
-            )
+    has_note_lyrics = any(n.lyric.strip() for n in notes)
+    total_words = max(1, len(words))
+    total_notes = max(1, len(notes))
 
-    total_classified = max(1, sum(len(v) for k, v in theme_hits.items() if k != "Otomatik Tema"))
-    summary_rows: List[Dict] = []
-    for theme_name, words in theme_hits.items():
-        count = len(words)
-        share_pct = round((count / total_classified) * 100.0, 1) if theme_name != "Otomatik Tema" else 0.0
-        summary_rows.append(
+    for idx, (word_order, line_no, word_str) in enumerate(words):
+        suggested_list, word_amb = suggest_themes_for_word(word_str, lexicon)
+        for w_note in word_amb:
+            msg = f"Satır {line_no} ({word_str}): {w_note}"
+            if msg not in amb_warnings:
+                amb_warnings.append(msg)
+
+        key = f"{word_order}:{normalize_tr_word(word_str)}"
+        default_theme = suggested_list[0]
+        approved_theme = approved_map.get(key, default_theme)
+
+        if has_note_lyrics:
+            matched_notes = [
+                n for n in notes
+                if normalize_tr_word(word_str) and normalize_tr_word(word_str) in normalize_tr_word(n.lyric)
+            ]
+            if not matched_notes:
+                start_i = min(total_notes - 1, int((idx / total_words) * total_notes))
+                end_i = max(start_i + 1, min(total_notes, int(((idx + 1) / total_words) * total_notes)))
+                matched_notes = notes[start_i:end_i] or [notes[-1]]
+        else:
+            start_i = min(total_notes - 1, int((idx / total_words) * total_notes))
+            end_i = max(start_i + 1, min(total_notes, int(((idx + 1) / total_words) * total_notes)))
+            matched_notes = notes[start_i:end_i] or [notes[-1]]
+
+        midis = [n.pitch_midi for n in matched_notes]
+        mean_midi = round(sum(midis) / len(midis), 2)
+        min_midi = round(min(midis), 2)
+        max_midi = round(max(midis), 2)
+        span_semitones = round(max_midi - min_midi, 2)
+        net_delta = round(midis[-1] - midis[0], 2)
+
+        if net_delta > 0.75 and span_semitones >= 1.5:
+            contour_label = "Çıkıcı (↗)"
+        elif net_delta < -0.75 and span_semitones >= 1.5:
+            contour_label = "İnici (↘)"
+        elif span_semitones >= 2.0:
+            contour_label = "Dalgalı / Kemerli (⌒)"
+        else:
+            contour_label = "Durağan / Yatay (→)"
+
+        rows.append(
             {
-                "Tema": theme_name,
-                "Eşleşme Sayısı": count,
-                "Tema Oranı (%)": "-" if theme_name == "Otomatik Tema" else share_pct,
-                "Örnek Sözcükler": ", ".join(dict.fromkeys(words))[:120] or "-",
+                "Sıra": word_order,
+                "Satır": line_no,
+                "Kelime": word_str,
+                "Otomatik Öneri": ", ".join(suggested_list),
+                "Onaylanan Tema": approved_theme,
+                "Ortalama MIDI": mean_midi,
+                "En Düşük MIDI": min_midi,
+                "En Yüksek MIDI": max_midi,
+                "Genişlik (Yarım Ton)": span_semitones,
+                "Net Yön Değişimi": net_delta,
+                "Ezgisel Kontur": contour_label,
+                "Eşleşen Notalar": ", ".join(n.pitch_name for n in matched_notes),
             }
         )
 
-    summary_rows.sort(
-        key=lambda r: (r["Tema"] == "Otomatik Tema", -r["Eşleşme Sayısı"])
-    )
-    return summary_rows, token_records, ambiguity_warnings
+    if not rows:
+        return pd.DataFrame(), amb_warnings
+    return pd.DataFrame(rows), amb_warnings
 
 
 def parse_musicxml_bytes(xml_bytes: bytes) -> Tuple[List[NoteEvent], Optional[str]]:
@@ -304,6 +355,12 @@ def parse_musicxml_bytes(xml_bytes: bytes) -> Tuple[List[NoteEvent], Optional[st
                 1.5 if beat_pos_in_measure < 0.05 else (1.2 if abs(beat_pos_in_measure % 1.0) < 0.05 else 0.9)
             )
 
+            lyric_parts: List[str] = []
+            for lyric_el in child.findall("lyric"):
+                text_el = lyric_el.find("text")
+                if text_el is not None and text_el.text and text_el.text.strip():
+                    lyric_parts.append(text_el.text.strip())
+
             if not is_rest:
                 pitch_el = child.find("pitch")
                 if pitch_el is not None:
@@ -323,6 +380,7 @@ def parse_musicxml_bytes(xml_bytes: bytes) -> Tuple[List[NoteEvent], Optional[st
                                 onset=round(note_start, 3),
                                 duration=round(q_dur, 3),
                                 beat_strength=beat_strength,
+                                lyric=" ".join(lyric_parts),
                             )
                         )
 
@@ -338,19 +396,19 @@ def parse_musicxml_bytes(xml_bytes: bytes) -> Tuple[List[NoteEvent], Optional[st
 
 def sample_melody() -> List[NoteEvent]:
     raw = [
-        (76, "Mi5", 0.0, 1.0, 1.5),
-        (74, "Re5", 1.0, 1.0, 1.0),
-        (72, "Do5", 2.0, 1.0, 1.2),
-        (71, "Si4", 3.0, 1.0, 1.0),
-        (76, "Mi5", 4.0, 1.5, 1.5),
-        (77, "Fa5", 5.5, 0.5, 1.0),
-        (76, "Mi5", 6.0, 1.0, 1.3),
-        (74, "Re5", 7.0, 1.0, 1.0),
-        (72, "Do5", 8.0, 1.0, 1.2),
-        (71, "Si4", 9.0, 1.0, 1.0),
-        (69, "La4", 10.0, 2.0, 1.6),
+        (76, "Mi5", 0.0, 1.0, 1.5, "Gesi"),
+        (74, "Re5", 1.0, 1.0, 1.0, "bağlarında"),
+        (72, "Do5", 2.0, 1.0, 1.2, "dolanıyorum"),
+        (71, "Si4", 3.0, 1.0, 1.0, "Yitirdim"),
+        (76, "Mi5", 4.0, 1.5, 1.5, "yârimi"),
+        (77, "Fa5", 5.5, 0.5, 1.0, "aranıyorum"),
+        (76, "Mi5", 6.0, 1.0, 1.3, "Bir gül"),
+        (74, "Re5", 7.0, 1.0, 1.0, "dağlara"),
+        (72, "Do5", 8.0, 1.0, 1.2, "düşmüşüm"),
+        (71, "Si4", 9.0, 1.0, 1.0, "Gurbet elde"),
+        (69, "La4", 10.0, 2.0, 1.6, "sabırla"),
     ]
-    return [NoteEvent(m, name, onset, dur, beat) for m, name, onset, dur, beat in raw]
+    return [NoteEvent(m, name, onset, dur, beat, lyr) for m, name, onset, dur, beat, lyr in raw]
 
 
 def sample_lyrics() -> str:
@@ -375,6 +433,7 @@ def enrich_notes(notes: List[NoteEvent]) -> List[NoteEvent]:
                 duration=max(0.01, n.duration),
                 beat_strength=max(0.1, n.beat_strength),
                 interval_from_prev=interval,
+                lyric=n.lyric,
             )
         )
         prev_midi = n.pitch_midi
@@ -448,288 +507,10 @@ def transpose_relative_to_tonic(events: List[NoteEvent], tonic_midi: float) -> L
             duration=ev.duration,
             beat_strength=ev.beat_strength,
             interval_from_prev=ev.interval_from_prev,
+            lyric=ev.lyric,
         )
         for ev in events
     ]
 
 
-def score_durak(rel_events: List[NoteEvent], tonic_match_ratio: float) -> float:
-    if not rel_events:
-        return 0.0
-    last_rel = rel_events[-1].pitch_midi
-    exact_end = 1.0 if abs(last_rel) < 0.6 else (0.65 if abs(abs(last_rel) - 12.0) < 0.6 else 0.25)
-    return min(1.0, 0.55 * exact_end + 0.45 * tonic_match_ratio)
-
-
-def score_guclu_ve_asma(rel_events: List[NoteEvent], profile: MakamProfile) -> float:
-    if not rel_events:
-        return 0.0
-    total_w = sum(e.duration * e.beat_strength for e in rel_events)
-    if total_w <= 0:
-        return 0.0
-
-    cutoff_time = rel_events[-1].onset + rel_events[-1].duration
-    body_events = [e for e in rel_events if e.onset <= cutoff_time * 0.75]
-    body_w = sum(e.duration * e.beat_strength for e in body_events) or total_w
-
-    dom_w = sum(
-        e.duration * e.beat_strength
-        for e in body_events
-        if any(abs(round(e.pitch_midi) - d) <= 1 for d in profile.dominant_degrees)
-    )
-    cad_w = sum(
-        e.duration * e.beat_strength
-        for e in rel_events
-        if any(abs(round(e.pitch_midi) - c) <= 1 for c in profile.cadence_degrees)
-    )
-
-    dom_ratio = min(1.0, (dom_w / body_w) * 3.2)
-    cad_ratio = min(1.0, (cad_w / total_w) * 1.6)
-    return 0.65 * dom_ratio + 0.35 * cad_ratio
-
-
-def score_seyir(rel_events: List[NoteEvent], profile: MakamProfile) -> Tuple[float, str]:
-    if len(rel_events) < 3:
-        return 0.5, "belirsiz"
-
-    n = len(rel_events)
-    p1 = rel_events[: max(1, n // 3)]
-    p2 = rel_events[max(1, n // 3) : max(2, (2 * n) // 3)]
-    p3 = rel_events[max(2, (2 * n) // 3) :]
-
-    m1 = weighted_pitch_mean(p1)
-    m2 = weighted_pitch_mean(p2)
-    m3 = weighted_pitch_mean(p3)
-
-    if (m2 - m1 >= 1.5) and (m2 - m3 >= 1.5):
-        detected = "inici-cikici"
-    elif (m1 - m3 >= 2.0) and (m2 <= m1 + 0.5):
-        detected = "inici"
-    elif (m3 - m1 >= 2.0) and (m2 >= m1 - 0.5):
-        detected = "cikici"
-    else:
-        detected = "inici-cikici" if abs(m2 - ((m1 + m3) / 2.0)) >= 1.5 else "cikici"
-
-    type_score = 1.0 if detected == profile.seyir_type else 0.35
-
-    total_w = sum(e.duration * e.beat_strength for e in rel_events)
-    in_band_w = sum(
-        e.duration * e.beat_strength
-        for e in rel_events
-        if (profile.seyir_band_min_deg - 1) <= round(e.pitch_midi) <= (profile.seyir_band_max_deg + 1)
-    )
-    band_score = in_band_w / total_w if total_w > 0 else 0.5
-    return min(1.0, 0.65 * type_score + 0.35 * band_score), detected
-
-
-def score_perde_dagilimi(rel_events: List[NoteEvent], profile: MakamProfile) -> float:
-    if not rel_events:
-        return 0.0
-    total_w = sum(e.duration * e.beat_strength for e in rel_events)
-    if total_w <= 0:
-        return 0.0
-
-    scale_mod12 = {d % 12 for d in profile.scale_degrees_semitones}
-    matched_w = sum(
-        e.duration * e.beat_strength
-        for e in rel_events
-        if (int(round(e.pitch_midi)) % 12) in scale_mod12
-    )
-    return min(1.0, matched_w / total_w)
-
-
-def score_aralik_ve_koma(rel_events: List[NoteEvent], profile: MakamProfile) -> float:
-    if len(rel_events) < 2 or not profile.characteristic_intervals:
-        return 0.5
-
-    steps = [
-        int(round(abs(e.interval_from_prev)))
-        for e in rel_events[1:]
-        if e.interval_from_prev is not None and abs(e.interval_from_prev) >= 0.5
-    ]
-    if not steps:
-        return 0.5
-
-    target_set = set(profile.characteristic_intervals)
-    hits = sum(1 for s in steps if s in target_set)
-    return min(1.0, (hits / max(1, len(steps))) * 2.2)
-
-
-def evaluate_makam_candidates(
-    notes: List[NoteEvent],
-    catalog: Optional[Dict[str, MakamProfile]] = None,
-    declared_makam: Optional[str] = None,
-) -> List[Dict]:
-    if catalog is None:
-        catalog = build_makam_catalog()
-
-    enriched = enrich_notes(notes)
-    results: List[Dict] = []
-
-    for name, profile in catalog.items():
-        tonic_midi, tonic_ratio = find_best_tonic_candidate(enriched, profile)
-        rel_events = transpose_relative_to_tonic(enriched, tonic_midi)
-
-        s_durak = score_durak(rel_events, tonic_ratio)
-        s_guclu = score_guclu_ve_asma(rel_events, profile)
-        s_seyir, detected_seyir = score_seyir(rel_events, profile)
-        s_perde = score_perde_dagilimi(rel_events, profile)
-        s_aralik = score_aralik_ve_koma(rel_events, profile)
-
-        raw_score = (
-            0.30 * s_durak
-            + 0.25 * s_guclu
-            + 0.20 * s_seyir
-            + 0.15 * s_perde
-            + 0.10 * s_aralik
-        )
-
-        penalty = 0.0
-        if s_seyir < 0.45:
-            penalty += 0.06
-        if s_perde < 0.65:
-            penalty += 0.08
-
-        final_score = round(max(0.0, (raw_score - penalty)) * 100.0, 1)
-
-        mismatch_warning = None
-        if (
-            declared_makam
-            and declared_makam != "Belirtilmedi"
-            and declared_makam.strip().lower() != name.lower()
-            and final_score >= 70.0
-        ):
-            mismatch_warning = (
-                f"Seçilen/etiket makamı ({declared_makam}) ile hesaplanan aday ({name}) farklı."
-            )
-
-        results.append(
-            {
-                "Makam": name,
-                "Uyum Puanı": final_score,
-                "Tahmini Durak": f"{midi_to_tr_name(tonic_midi)} (MIDI {round(tonic_midi, 1)})",
-                "Tespit Edilen Seyir": detected_seyir,
-                "Beklenen Seyir": profile.seyir_type,
-                "Durak (%30)": round(s_durak * 100, 1),
-                "Güçlü/Asma (%25)": round(s_guclu * 100, 1),
-                "Seyir (%20)": round(s_seyir * 100, 1),
-                "Perde (%15)": round(s_perde * 100, 1),
-                "Aralık (%10)": round(s_aralik * 100, 1),
-                "Ceza": round(penalty * 100, 1),
-                "Uyarı": mismatch_warning or "-",
-            }
-        )
-
-    results.sort(key=lambda x: x["Uyum Puanı"], reverse=True)
-    return results
-
-
-st.title("🎵 TürküAnaliz — Makam, Seyir ve Tematik Analiz")
-st.caption("MusicXML makam/seyir puanlaması ve Türkçe kök/gövde uyumlu tematik sözlük analizi.")
-
-catalog = build_makam_catalog()
-if "theme_lexicon" not in st.session_state:
-    st.session_state.theme_lexicon = build_default_theme_lexicon()
-
-with st.sidebar:
-    st.header("Müzik ve Makam Ayarları")
-    uploaded_file = st.file_uploader("MusicXML (.xml / .musicxml) Yükle", type=["xml", "musicxml"])
-    declared_makam = st.selectbox(
-        "Dosya / Repertuvar Makamı (Opsiyonel)",
-        ["Belirtilmedi"] + list(catalog.keys()),
-    )
-    selected_makam = st.selectbox("Detaylı İncelenecek Makam", list(catalog.keys()))
-
-    st.divider()
-    st.header("Tematik Sözlük Düzenleyici")
-    edit_theme = st.selectbox("Düzenlenecek Tema", list(st.session_state.theme_lexicon.keys()))
-    current_stems_str = ", ".join(st.session_state.theme_lexicon[edit_theme].stems)
-    new_stems_str = st.text_area(
-        "Kök / Gövde Sözcükler (virgülle ayırın)",
-        value=current_stems_str,
-        height=110,
-    )
-    if st.button("Sözlük Temasını Güncelle", use_container_width=True):
-        parsed_stems = [s.strip() for s in new_stems_str.split(",") if s.strip()]
-        st.session_state.theme_lexicon[edit_theme].stems = parsed_stems
-        st.success(f"{edit_theme} teması güncellendi.")
-
-try:
-    source_label = "Yerleşik Örnek Ezgi (La4 Kararlı / İnci-Çıkıcı)"
-    if uploaded_file is not None:
-        notes, xml_title = parse_musicxml_bytes(uploaded_file.getvalue())
-        source_label = f"Yüklenen Dosya: {uploaded_file.name}" + (f" — {xml_title}" if xml_title else "")
-    else:
-        notes = sample_melody()
-
-    enriched = enrich_notes(notes)
-    ranking = evaluate_makam_candidates(notes, catalog=catalog, declared_makam=declared_makam)
-    top_result = ranking[0]
-
-    st.info(f"**Aktif Kaynak:** {source_label} | **Toplam Nota:** {len(enriched)}")
-
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("En Yüksek Aday Makam", top_result["Makam"], f"{top_result['Uyum Puanı']} / 100")
-    c2.metric("İlk Nota / Son Nota", f"{enriched[0].pitch_name} → {enriched[-1].pitch_name}")
-    c3.metric("Tahmini Durak", top_result["Tahmini Durak"])
-    c4.metric("Tespit Edilen Seyir", top_result["Tespit Edilen Seyir"])
-
-    for row in ranking[:2]:
-        if row["Uyarı"] != "-":
-            st.warning(row["Uyarı"])
-
-    st.divider()
-
-    tab_makam, tab_tema = st.tabs(["🎼 Makam ve Seyir Analizi", "📝 Tematik Sözcük Sınıflandırma"])
-
-    with tab_makam:
-        st.subheader("Makam Uyum Sıralaması")
-        st.dataframe(ranking, use_container_width=True, hide_index=True)
-
-        prof = catalog[selected_makam]
-        st.subheader(f"Kuramsal Profil: {prof.name}")
-        st.write(f"**Varsayılan Durak:** {prof.default_tonic_name} | **Beklenen Seyir:** `{prof.seyir_type}`")
-        st.write(f"**Alterasyon / İpucu:** {prof.alteration_hint}")
-        st.write(f"**Not:** {prof.notes}")
-
-        with st.expander("Ayrıştırılan Nota Olaylarını Görüntüle"):
-            note_rows = [
-                {
-                    "Sıra": idx + 1,
-                    "Nota": n.pitch_name,
-                    "MIDI": n.pitch_midi,
-                    "Başlangıç": n.onset,
-                    "Süre": n.duration,
-                    "Vuruş Ağırlığı": n.beat_strength,
-                    "Öncekinden Aralık": n.interval_from_prev if n.interval_from_prev is not None else "-",
-                }
-                for idx, n in enumerate(enriched)
-            ]
-            st.dataframe(note_rows, use_container_width=True, hide_index=True)
-
-    with tab_tema:
-        st.subheader("Türkü Metni ve Tematik Sözlük Analizi")
-        lyrics_input = st.text_area(
-            "Analiz Edilecek Türkü Metni",
-            value=sample_lyrics(),
-            height=150,
-        )
-
-        theme_summary, token_table, amb_warnings = classify_lyrics_themes(
-            lyrics_input,
-            st.session_state.theme_lexicon,
-        )
-
-        if amb_warnings:
-            for warn in amb_warnings:
-                st.caption(f"⚠️ {warn}")
-
-        st.markdown("**Tema Dağılım Özeti**")
-        st.dataframe(theme_summary, use_container_width=True, hide_index=True)
-
-        with st.expander("Sözcük Bazlı Sınıflandırma Detayı (Otomatik Tema Dahil)"):
-            st.dataframe(token_table, use_container_width=True, hide_index=True)
-
-except Exception as exc:
-    st.error("Analiz sırasında bir hata oluştu:")
-    st.exception(exc)
+def score_durak(rel_events: List[Note

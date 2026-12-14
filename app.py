@@ -1,10 +1,11 @@
 from io import BytesIO
 import re
 import unicodedata
+import xml.etree.ElementTree as ET
+import zipfile
 import pandas as pd
 import streamlit as st
 
-# Opsiyonel PDF -> görsel desteği (kuruluysa aktif olur)
 try:
     import pypdfium2 as pdfium  # type: ignore
 
@@ -17,14 +18,14 @@ st.title("🎼 TürküAnaliz")
 st.caption("Türk halk müziği eserlerinde tematik sözcük ve makam/dizi konum analizi")
 
 st.info(
-    "Araştırmacı denetimli analiz aracıdır. Nota PDF/görselleri referans ve "
-    "inceleme amaçlı yüklenir; kesin sayısal hesaplama hece–nota–süre tablosu "
-    "ve tanımlanan makam/dizi dereceleri (1, 2, 3...) üzerinden yapılır. "
-    "Farklı ses genişliğindeki eserler için 0–1 (%) normalize konum kullanılır."
+    "Araştırmacı denetimli analiz aracıdır. MusicXML dosyalarından hece–nota–süre "
+    "tablosu otomatik çıkarılabilir veya türkü sözlerinden otomatik taslak eşleştirme "
+    "üretilebilir. PDF/görseller referans inceleme için gösterilir; kesin analiz "
+    "tablo ve makam/dizi dereceleri (1, 2, 3...) üzerinden yapılır."
 )
 
 # ------------------------------------------------------------
-# 1. Nota normalizasyonu ve AEU / Batı yardımcı ayrıştırıcı
+# 1. Nota normalizasyonu ve yardımcı ayrıştırıcı
 # ------------------------------------------------------------
 NOTE_BASE = {
     "C": 0, "DO": 0, "C#": 1, "DO#": 1, "DB": 1,
@@ -35,41 +36,45 @@ NOTE_BASE = {
     "A#": 10, "LA#": 10, "BB": 10, "B": 11, "SI": 11, "H": 11,
 }
 
+STEP_TO_TURKISH = {
+    "C": "Do",
+    "D": "Re",
+    "E": "Mi",
+    "F": "Fa",
+    "G": "Sol",
+    "A": "La",
+    "B": "Si",
+}
+
 
 def canonical_note_key(note: str) -> str:
     """Nota adını standart anahtara çevirir (ör. 'La4', 'Sib3', 'Fa#4', 'Si3k')."""
     if not isinstance(note, str) or not note.strip():
         return ""
     s = note.strip().replace("♯", "#").replace("♭", "b")
-    # Türkçe İ/I duyarlı baş harf normalizasyonu
-    if s[:2].lower() == "si":
-        prefix = "Si" + s[2:]
-    elif s[:2].lower() == "la":
-        prefix = "La" + s[2:]
-    elif s[:3].lower() == "sol":
-        prefix = "Sol" + s[3:]
-    elif s[:2].lower() == "fa":
-        prefix = "Fa" + s[2:]
-    elif s[:2].lower() == "mi":
-        prefix = "Mi" + s[2:]
-    elif s[:2].lower() == "re":
-        prefix = "Re" + s[2:]
-    elif s[:2].lower() == "do":
-        prefix = "Do" + s[2:]
-    else:
-        prefix = s[0].upper() + s[1:]
-    return re.sub(r"\s+", "", prefix)
+    lower_s = s.lower()
+    for prefix_tr, canonical_tr in [
+        ("sol", "Sol"),
+        ("si", "Si"),
+        ("la", "La"),
+        ("fa", "Fa"),
+        ("mi", "Mi"),
+        ("re", "Re"),
+        ("do", "Do"),
+    ]:
+        if lower_s.startswith(prefix_tr):
+            rest = s[len(prefix_tr) :]
+            return re.sub(r"\s+", "", canonical_tr + rest)
+    return re.sub(r"\s+", "", s[0].upper() + s[1:])
 
 
 def note_to_midi_approx(note: str) -> float:
-    """Yaklaşık MIDI değeri üretir (sıralama/yedek hesap için)."""
+    """Yaklaşık MIDI değeri üretir (sıralama ve en yakın dizi derecesi için)."""
     s = canonical_note_key(note).upper()
-    # Koma/değiştirici eklerini ayrıştır (ör. SIB3 -> B, 3; FA#4 -> F#, 4)
     m = re.fullmatch(r"([A-ZÇĞİÖŞÜ]+[#B]?)(-?\d+)([A-Z0-9#B]*)", s)
     if not m:
         raise ValueError(f"'{note}' nota biçimi tanınmadı. Örnek: La3, Si3, Fa#4, Sib3.")
     name, octave_text, suffix = m.groups()
-    # Eğer 'SIB3' gibi sonda B geldiyse ve adı SI ise bemol say
     if name.endswith("B") and name not in NOTE_BASE:
         name = name[:-1]
         suffix = "B" + suffix
@@ -87,8 +92,11 @@ def note_to_midi_approx(note: str) -> float:
 
 
 # ------------------------------------------------------------
-# 2. Türkçe sözcük normalizasyonu
+# 2. Türkçe normalizasyon ve otomatik heceleme
 # ------------------------------------------------------------
+VOWELS_TR = set("aeıioöuüâîû")
+
+
 def normalize_text(value: object) -> str:
     text = str(value).replace("İ", "i").replace("I", "ı")
     text = text.lower().replace("ı", "i")
@@ -98,6 +106,190 @@ def normalize_text(value: object) -> str:
 
 def tokenize(value: object) -> list[str]:
     return re.findall(r"[a-z0-9]+", normalize_text(value))
+
+
+def syllabify_turkish_word(word: str) -> list[str]:
+    """Türkçe hece yapısına göre sözcüğü hecelere ayırır."""
+    clean = re.sub(r"[^A-Za-zÇçĞğİıÖöŞşÜüÂâÎîÛû']", "", word.strip())
+    if not clean:
+        return []
+
+    lower_chars = list(clean.lower())
+    n = len(lower_chars)
+    vowel_positions = [i for i, ch in enumerate(lower_chars) if ch in VOWELS_TR]
+    if len(vowel_positions) <= 1:
+        return [clean]
+
+    # Her ünlüden sonra gelen ünsüzlere göre hece sınırlarını belirle
+    breaks: list[int] = []
+    for idx in range(len(vowel_positions) - 1):
+        v1 = vowel_positions[idx]
+        v2 = vowel_positions[idx + 1]
+        cons_between = v2 - v1 - 1
+        if cons_between <= 0:
+            # Ünlü + ünlü: ilk ünlünün hemen ardından böl
+            breaks.append(v1 + 1)
+        elif cons_between == 1:
+            # Ünlü + tek ünsüz + ünlü: ünsüz sonraki heceye geçer
+            breaks.append(v1 + 1)
+        else:
+            # Birden fazla ünsüz varsa son ünsüz sonraki heceye geçer
+            breaks.append(v2 - 1)
+
+    syllables: list[str] = []
+    start = 0
+    for b in breaks:
+        if b > start:
+            syllables.append(clean[start:b])
+            start = b
+    if start < n:
+        syllables.append(clean[start:])
+    return syllables if syllables else [clean]
+
+
+def parse_musicxml_to_df(uploaded_file) -> pd.DataFrame:
+    """MusicXML veya MXL dosyasından hece–nota–süre tablosu üretir."""
+    raw = uploaded_file.getvalue()
+    if uploaded_file.name.lower().endswith(".mxl"):
+        with zipfile.ZipFile(BytesIO(raw), "r") as zf:
+            xml_names = [
+                name for name in zf.namelist()
+                if name.lower().endswith(".xml") and "container" not in name.lower()
+            ]
+            if not xml_names:
+                raise ValueError("MXL arşivi içinde MusicXML dosyası bulunamadı.")
+            xml_bytes = zf.read(xml_names[0])
+    else:
+        xml_bytes = raw
+
+    root = ET.fromstring(xml_bytes)
+    divisions = 1.0
+    div_el = root.find(".//divisions")
+    if div_el is not None and div_el.text:
+        try:
+            divisions = max(float(div_el.text.strip()), 1.0)
+        except ValueError:
+            divisions = 1.0
+
+    rows = []
+    current_word = "hece"
+    word_counter = 0
+    word_occurrence_map: dict[str, int] = {}
+    pending_syllable_parts: list[str] = []
+
+    for note_el in root.findall(".//note"):
+        if note_el.find("rest") is not None:
+            continue
+        if note_el.find("chord") is not None:
+            continue
+
+        step_el = note_el.find("./pitch/step")
+        oct_el = note_el.find("./pitch/octave")
+        if step_el is None or oct_el is None or not step_el.text or not oct_el.text:
+            continue
+
+        step_tr = STEP_TO_TURKISH.get(step_el.text.strip().upper(), step_el.text.strip())
+        alter_el = note_el.find("./pitch/alter")
+        alter_val = 0.0
+        if alter_el is not None and alter_el.text:
+            try:
+                alter_val = float(alter_el.text.strip())
+            except ValueError:
+                alter_val = 0.0
+
+        accidental = ""
+        if alter_val >= 0.75:
+            accidental = "#"
+        elif alter_val > 0:
+            accidental = "k"
+        elif alter_val <= -0.75:
+            accidental = "b"
+        elif alter_val < 0:
+            accidental = "b"
+
+        note_str = f"{step_tr}{accidental}{oct_el.text.strip()}"
+
+        dur_el = note_el.find("./duration")
+        dur_beats = 1.0
+        if dur_el is not None and dur_el.text:
+            try:
+                dur_beats = max(round(float(dur_el.text.strip()) / divisions, 3), 0.125)
+            except ValueError:
+                dur_beats = 1.0
+
+        lyric_el = note_el.find("./lyric")
+        if lyric_el is not None:
+            syllabic_el = lyric_el.find("./syllabic")
+            text_el = lyric_el.find("./text")
+            syl_text = (text_el.text or "").strip() if text_el is not None else ""
+            syl_type = (syllabic_el.text or "").strip().lower() if syllabic_el is not None else "single"
+
+            if syl_type in ("begin", "single"):
+                if pending_syllable_parts:
+                    current_word = "".join(pending_syllable_parts)
+                    word_counter += 1
+                pending_syllable_parts = [syl_text] if syl_text else []
+                current_word = syl_text if syl_type == "single" and syl_text else f"sozcuk_{word_counter + 1}"
+                syl_label = syl_text if syl_text else "~"
+            elif syl_type in ("middle", "end"):
+                if syl_text:
+                    pending_syllable_parts.append(syl_text)
+                syl_label = syl_text if syl_text else "~"
+                if syl_type == "end":
+                    current_word = "".join(pending_syllable_parts) if pending_syllable_parts else current_word
+                    pending_syllable_parts = []
+            else:
+                syl_label = syl_text if syl_text else "~"
+                if syl_text:
+                    current_word = syl_text
+        else:
+            # Söz yazısı olmayan nota -> melizm / devam notası
+            syl_label = "~"
+
+        norm_w = normalize_text(current_word)
+        if syl_label != "~" and current_word.startswith("sozcuk_"):
+            occ = 1
+        else:
+            # Aynı sözcük yeni bir başlangıç hecesiyle gelirse geçiş numarası artırılır
+            if lyric_el is not None and (lyric_el.find("./syllabic") is None or (lyric_el.find("./syllabic").text or "").strip().lower() in ("begin", "single")):
+                word_occurrence_map[norm_w] = word_occurrence_map.get(norm_w, 0) + 1
+            occ = max(word_occurrence_map.get(norm_w, 1), 1)
+
+        rows.append({
+            "occurrence": occ,
+            "word": current_word,
+            "syllable": syl_label,
+            "note": note_str,
+            "duration": dur_beats,
+        })
+
+    if not rows:
+        raise ValueError("MusicXML dosyasında işlenebilir nota bulunamadı.")
+    return pd.DataFrame(rows)
+
+
+def generate_draft_mapping_from_lyrics(lyrics_text: str, scale_notes_list: list[str], default_dur: float = 1.0) -> str:
+    """Türkü sözlerini otomatik heceleyip dizi sesleriyle taslak CSV üretir."""
+    raw_words = re.findall(r"[A-Za-zÇçĞğİıÖöŞşÜüÂâÎîÛû']+", lyrics_text)
+    if not raw_words:
+        return "occurrence,word,syllable,note,duration\n"
+
+    notes_pool = scale_notes_list if scale_notes_list else ["La3", "Si3", "Do4", "Re4", "Mi4"]
+    occ_counter: dict[str, int] = {}
+    lines = ["occurrence,word,syllable,note,duration"]
+    step_idx = 0
+
+    for w in raw_words:
+        norm_w = normalize_text(w)
+        occ_counter[norm_w] = occ_counter.get(norm_w, 0) + 1
+        occ = occ_counter[norm_w]
+        syls = syllabify_turkish_word(w)
+        for syl in syls:
+            note_val = notes_pool[step_idx % len(notes_pool)]
+            step_idx += 1
+            lines.append(f"{occ},{w},{syl},{note_val},{default_dur}")
+
+    return "\n".join(lines)
 
 
 # ------------------------------------------------------------
@@ -150,6 +342,15 @@ if "dictionary_df" not in st.session_state:
     st.session_state.dictionary_df = pd.DataFrame(DEFAULT_ROWS)
 if "loaded_dict_signature" not in st.session_state:
     st.session_state.loaded_dict_signature = None
+if "mapping_csv_text" not in st.session_state:
+    st.session_state.mapping_csv_text = (
+        "occurrence,word,syllable,note,duration\n"
+        "1,sevdiğim,sev,La3,1\n"
+        "1,sevdiğim,di,Si3,2\n"
+        "1,sevdiğim,ğim,Mi4,3\n"
+        "1,yâr,yâr,La4,2\n"
+        "1,yâr,~,Sol4,2"
+    )
 
 # ------------------------------------------------------------
 # Kenar çubuğu: Eser ve makam / dizi dereceleri
@@ -168,7 +369,7 @@ with st.sidebar:
         "Makam / dizi sesleri (1, 2, 3... sırasıyla)",
         value=MAKAM_PRESETS[makam_preset],
         height=90,
-        help="Dizideki ilk ses 1. derece (karar/başlangıç), sonraki sesler 2, 3, 4... derece olarak numaralandırılır.",
+        help="Dizideki ilk ses 1. derece, sonraki sesler 2, 3, 4... derece olarak numaralandırılır.",
     )
 
 # ------------------------------------------------------------
@@ -328,30 +529,47 @@ else:
     st.caption("Tematik sözcük taraması için önce türkü sözlerini girin.")
 
 # ------------------------------------------------------------
-# 5. Hece–nota–süre eşleştirmesi ve makam / dizi analizi
+# 5. Otomatik eşleştirme üretici + makam / dizi analizi
 # ------------------------------------------------------------
 st.subheader("5. Hece–nota–süre eşleştirmesi ve makam/dizi analizi")
-st.markdown(
-    "Her satır bir heceyi veya melizm (`~`) notasını temsil eder. "
-    "Sayısal derece (`1, 2, 3...`), sol taraftaki **Makam / dizi sesleri** listesindeki sıraya göre verilir. "
-    "5 seslik ve 11 seslik eserlerin kıyaslanabilmesi için **0–1 (%) normalize konum** da hesaplanır."
+
+scale_notes_preview = list(
+    dict.fromkeys(canonical_note_key(x) for x in re.split(r"[,\n;]+", scale_text) if x.strip())
 )
 
-example = (
-    "occurrence,word,syllable,note,duration\n"
-    "1,sevdiğim,sev,La3,1\n"
-    "1,sevdiğim,di,Si3,2\n"
-    "1,sevdiğim,ğim,Mi4,3\n"
-    "1,yâr,yâr,La4,2\n"
-    "1,yâr,~,Sol4,2"
+gen_col1, gen_col2 = st.columns(2)
+with gen_col1:
+    st.markdown("**Seçenek A: MusicXML / MXL dosyasından otomatik çıkar**")
+    mxl_file = st.file_uploader("MusicXML dosyası yükleyin", type=["musicxml", "xml", "mxl"], key="mxl_upload")
+    if mxl_file is not None and st.button("MusicXML'den tabloyu otomatik oluştur"):
+        try:
+            mxl_df = parse_musicxml_to_df(mxl_file)
+            st.session_state.mapping_csv_text = mxl_df.to_csv(index=False)
+            st.success(f"MusicXML'den {len(mxl_df)} satır otomatik çıkarıldı ve tabloya aktarıldı.")
+        except Exception as exc:
+            st.error(f"MusicXML okunamadı: {exc}")
+
+with gen_col2:
+    st.markdown("**Seçenek B: Sözlerden otomatik taslak üret**")
+    draft_dur = st.number_input("Varsayılan hece süresi", min_value=0.25, max_value=8.0, value=1.0, step=0.25)
+    if st.button("Sözleri hecele ve taslak tablo üret"):
+        if not lyrics.strip():
+            st.warning("Önce 2. adıma türkü sözlerini girin.")
+        else:
+            st.session_state.mapping_csv_text = generate_draft_mapping_from_lyrics(
+                lyrics, scale_notes_preview, default_dur=float(draft_dur)
+            )
+            st.success("Türkü sözleri hecelendi ve makam/dizi sesleriyle taslak tablo oluşturuldu.")
+
+mapping_text = st.text_area(
+    "Eşleştirme tablosu (CSV — otomatik üretilir veya doğrudan düzenlenebilir)",
+    key="mapping_csv_text",
+    height=170,
 )
-mapping_text = st.text_area("Eşleştirme tablosu (CSV)", value=example, height=160)
 
 if st.button("Makam ve tematik konum analizini hesapla", type="primary"):
     try:
-        # 1) Makam / dizi derece haritasını kur (1, 2, 3...)
-        scale_notes = [canonical_note_key(x) for x in re.split(r"[,\n;]+", scale_text) if x.strip()]
-        scale_notes = list(dict.fromkeys(scale_notes))
+        scale_notes = scale_notes_preview
         if len(scale_notes) < 2:
             st.error("Makam / dizi için en az 2 ses tanımlayın (örn. La3, Si3, Do4, Re4, Mi4).")
             st.stop()
@@ -361,7 +579,6 @@ if st.button("Makam ve tematik konum analizini hesapla", type="primary"):
         max_deg = len(scale_notes)
         deg_span = max_deg - min_deg
 
-        # 2) Eşleştirme tablosunu oku ve doğrula
         df = pd.read_csv(BytesIO(mapping_text.encode("utf-8")))
         required = {"word", "syllable", "note", "duration"}
         if not required.issubset(df.columns):
@@ -382,19 +599,15 @@ if st.button("Makam ve tematik konum analizini hesapla", type="primary"):
             st.stop()
 
         df["norm_note"] = df["note"].apply(canonical_note_key)
-
-        # Dizide doğrudan bulunmayan notalar varsa en yakın perdeden derece ata
         scale_midi_pairs = sorted((note_to_midi_approx(n), degree_map[n]) for n in scale_notes)
 
         def resolve_degree(n_key: str) -> int:
             if n_key in degree_map:
                 return degree_map[n_key]
             approx = note_to_midi_approx(n_key)
-            closest_deg = min(scale_midi_pairs, key=lambda pair: abs(pair[0] - approx))[1]
-            return closest_deg
+            return min(scale_midi_pairs, key=lambda pair: abs(pair[0] - approx))[1]
 
         df["dizi_derecesi"] = df["norm_note"].apply(resolve_degree)
-        # 0.0 (en pest / 1. derece) .. 1.0 (en tiz / son derece) standart konum
         df["standart_konum_0_1"] = (df["dizi_derecesi"] - min_deg) / deg_span
         df["standart_konum_pct"] = df["standart_konum_0_1"] * 100.0
 
@@ -407,7 +620,6 @@ if st.button("Makam ve tematik konum analizini hesapla", type="primary"):
 
         df["bolge"] = df["standart_konum_0_1"].apply(classify_band)
 
-        # 3) Onaylanan tematik kelimeleri eşleştir
         approved_map: dict[str, set[str]] = {}
         if "approved_candidates" in st.session_state and not st.session_state.approved_candidates.empty:
             for _, r in st.session_state.approved_candidates.iterrows():
@@ -422,7 +634,6 @@ if st.button("Makam ve tematik konum analizini hesapla", type="primary"):
         df["w_deg"] = df["dizi_derecesi"] * df["duration"]
         df["w_norm"] = df["standart_konum_0_1"] * df["duration"]
 
-        # 4) Geçiş (occurrence + word) bazlı özet
         occ_df = (
             df.groupby(["occurrence", "word", "Tematik bağlam"], as_index=False)
             .agg(
@@ -437,7 +648,6 @@ if st.button("Makam ve tematik konum analizini hesapla", type="primary"):
         occ_df["Standart konum (%)"] = occ_df["Standart konum (0–1)"] * 100.0
         occ_df = occ_df.drop(columns=["w_deg_sum", "w_norm_sum"])
 
-        # 5) Sözcük bazlı özet (aynı sözcüğün tüm geçişlerinin süre ağırlıklı ortalaması)
         word_df = (
             df.groupby(["word", "Tematik bağlam"], as_index=False)
             .agg(
@@ -452,7 +662,6 @@ if st.button("Makam ve tematik konum analizini hesapla", type="primary"):
         word_df["Standart konum (%)"] = word_df["Standart konum (0–1)"] * 100.0
         word_df = word_df.drop(columns=["w_deg_sum", "w_norm_sum"])
 
-        # 6) Tematik bağlam bazlı özet (sadece tematik olanlar + genel kıyas)
         thematic_only = df[df["Tematik bağlam"] != "Tematik dışı"].copy()
         if not thematic_only.empty:
             theme_df = (
@@ -471,7 +680,6 @@ if st.button("Makam ve tematik konum analizini hesapla", type="primary"):
         else:
             theme_df = pd.DataFrame()
 
-        # Üst özet metrikleri
         st.success("Analiz tamamlandı.")
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("Makam / dizi", makam_adi or "Belirtilmedi")

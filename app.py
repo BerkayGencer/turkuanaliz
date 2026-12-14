@@ -4,19 +4,27 @@ import unicodedata
 import pandas as pd
 import streamlit as st
 
+# Opsiyonel PDF -> görsel desteği (kuruluysa aktif olur)
+try:
+    import pypdfium2 as pdfium  # type: ignore
+
+    HAS_PDFIUM = True
+except Exception:
+    HAS_PDFIUM = False
+
 st.set_page_config(page_title="TürküAnaliz", page_icon="🎼", layout="wide")
 st.title("🎼 TürküAnaliz")
-st.caption("Türk halk müziği eserlerinde tematik sözcük ve ezgisel konum analizi")
+st.caption("Türk halk müziği eserlerinde tematik sözcük ve makam/dizi konum analizi")
 
 st.info(
-    "Bu sürüm araştırmacı denetimli bir prototiptir. Sözcük eşleşmeleri "
-    "yalnızca aday gösterir; tematik anlamı araştırmacı bağlam içinde doğrular. "
-    "Nota görseli otomatik okunmaz. Melizm (tek heceye birden fazla nota) "
-    "için hece sütununa '~' yazılabilir."
+    "Araştırmacı denetimli analiz aracıdır. Nota PDF/görselleri referans ve "
+    "inceleme amaçlı yüklenir; kesin sayısal hesaplama hece–nota–süre tablosu "
+    "ve tanımlanan makam/dizi dereceleri (1, 2, 3...) üzerinden yapılır. "
+    "Farklı ses genişliğindeki eserler için 0–1 (%) normalize konum kullanılır."
 )
 
 # ------------------------------------------------------------
-# 1. Nota dönüştürme ve karar sesi mesafesi
+# 1. Nota normalizasyonu ve AEU / Batı yardımcı ayrıştırıcı
 # ------------------------------------------------------------
 NOTE_BASE = {
     "C": 0, "DO": 0, "C#": 1, "DO#": 1, "DB": 1,
@@ -28,24 +36,60 @@ NOTE_BASE = {
 }
 
 
-def note_to_midi(note: str) -> int:
-    if not isinstance(note, str):
-        raise ValueError("Nota metin olmalıdır.")
-    s = note.strip().upper().replace("♯", "#").replace("♭", "B")
-    m = re.fullmatch(r"([A-ZÇĞİÖŞÜ]+#?|[A-G]B?)(-?\d+)", s)
+def canonical_note_key(note: str) -> str:
+    """Nota adını standart anahtara çevirir (ör. 'La4', 'Sib3', 'Fa#4', 'Si3k')."""
+    if not isinstance(note, str) or not note.strip():
+        return ""
+    s = note.strip().replace("♯", "#").replace("♭", "b")
+    # Türkçe İ/I duyarlı baş harf normalizasyonu
+    if s[:2].lower() == "si":
+        prefix = "Si" + s[2:]
+    elif s[:2].lower() == "la":
+        prefix = "La" + s[2:]
+    elif s[:3].lower() == "sol":
+        prefix = "Sol" + s[3:]
+    elif s[:2].lower() == "fa":
+        prefix = "Fa" + s[2:]
+    elif s[:2].lower() == "mi":
+        prefix = "Mi" + s[2:]
+    elif s[:2].lower() == "re":
+        prefix = "Re" + s[2:]
+    elif s[:2].lower() == "do":
+        prefix = "Do" + s[2:]
+    else:
+        prefix = s[0].upper() + s[1:]
+    return re.sub(r"\s+", "", prefix)
+
+
+def note_to_midi_approx(note: str) -> float:
+    """Yaklaşık MIDI değeri üretir (sıralama/yedek hesap için)."""
+    s = canonical_note_key(note).upper()
+    # Koma/değiştirici eklerini ayrıştır (ör. SIB3 -> B, 3; FA#4 -> F#, 4)
+    m = re.fullmatch(r"([A-ZÇĞİÖŞÜ]+[#B]?)(-?\d+)([A-Z0-9#B]*)", s)
     if not m:
-        raise ValueError(f"'{note}' okunamadı. Örnek: Si3, Do4, Fa#4 veya C4.")
-    name, octave_text = m.groups()
+        raise ValueError(f"'{note}' nota biçimi tanınmadı. Örnek: La3, Si3, Fa#4, Sib3.")
+    name, octave_text, suffix = m.groups()
+    # Eğer 'SIB3' gibi sonda B geldiyse ve adı SI ise bemol say
+    if name.endswith("B") and name not in NOTE_BASE:
+        name = name[:-1]
+        suffix = "B" + suffix
     if name not in NOTE_BASE:
         raise ValueError(f"'{name}' nota adı tanınmadı.")
-    return (int(octave_text) + 1) * 12 + NOTE_BASE[name]
+
+    offset = 0.0
+    if "B" in suffix or "BEMOL" in suffix:
+        offset -= 0.5
+    if "#" in suffix or "DIYEZ" in suffix or "DİYEZ" in suffix:
+        offset += 0.5
+    if "K" in suffix:
+        offset += 0.25
+    return (int(octave_text) + 1) * 12 + NOTE_BASE[name] + offset
 
 
 # ------------------------------------------------------------
 # 2. Türkçe sözcük normalizasyonu
 # ------------------------------------------------------------
 def normalize_text(value: object) -> str:
-    """Büyük/küçük harf, Türkçe I/İ ve şapkalı harf farklılıklarını sadeleştirir."""
     text = str(value).replace("İ", "i").replace("I", "ı")
     text = text.lower().replace("ı", "i")
     text = unicodedata.normalize("NFKD", text)
@@ -57,8 +101,16 @@ def tokenize(value: object) -> list[str]:
 
 
 # ------------------------------------------------------------
-# 3. Varsayılan araştırmacı sözlüğü
+# 3. Varsayılan makam / dizi tanımları ve sözlük
 # ------------------------------------------------------------
+MAKAM_PRESETS = {
+    "Hüseyni (La kararlı örnek dizi)": "La3, Si3, Do4, Re4, Mi4, Fa#4, Sol4, La4",
+    "Uşşak (La kararlı örnek dizi)": "La3, Sib3, Do4, Re4, Mi4, Fa4, Sol4, La4",
+    "Hicaz (La kararlı örnek dizi)": "La3, Sib3, Do#4, Re4, Mi4, Fa4, Sol4, La4",
+    "Karcığar (La kararlı örnek dizi)": "La3, Sib3, Do#4, Re4, Mi4, Fa4, Sol4, La4",
+    "Özel / Serbest dizi": "Re4, Mi4, Fa4, Sol4, La4",
+}
+
 DEFAULT_ROWS = [
     {"Tema": "Sevgi / Aşk", "Ana sözcük": "sevgi", "Biçimler": "sevgi, sevgim, sevgisi, sevdi, sevdim, sevdiğim, sevdiğini, seviyorum, severim, seversin, sevilen"},
     {"Tema": "Sevgi / Aşk", "Ana sözcük": "aşk", "Biçimler": "aşk, aşkı, aşkım, aşkın, aşkla, aşkına, aşktan"},
@@ -100,22 +152,61 @@ if "loaded_dict_signature" not in st.session_state:
     st.session_state.loaded_dict_signature = None
 
 # ------------------------------------------------------------
-# Kenar çubuğu: Eser ve makam bilgileri
+# Kenar çubuğu: Eser ve makam / dizi dereceleri
 # ------------------------------------------------------------
 with st.sidebar:
-    st.header("Eser bilgileri")
-    title = st.text_input("Türkü adı", placeholder="Örn. İrafa Koydum Narı")
+    st.header("Eser ve makam / dizi")
+    title = st.text_input("Türkü adı", placeholder="Örn. Hüseyni Türkü")
     compiler = st.text_input("Derleyen / kaynak")
-    decision_note = st.text_input("Karar sesi (opsiyonel)", placeholder="Örn. La3 veya Si3")
-    makam = st.text_input("Makam / ayak", placeholder="Örn. Segâh veya Kerem Ayağı")
-    st.caption("Karar sesine oktav eklenirse (ör. La3) yarım ton cinsinden uzaklık hesaplanır.")
+    makam_preset = st.selectbox("Makam / dizi şablonu", list(MAKAM_PRESETS.keys()))
+    makam_adi = st.text_input(
+        "Makam / ayak adı",
+        value=makam_preset.split(" (")[0],
+        placeholder="Örn. Hüseyni",
+    )
+    scale_text = st.text_area(
+        "Makam / dizi sesleri (1, 2, 3... sırasıyla)",
+        value=MAKAM_PRESETS[makam_preset],
+        height=90,
+        help="Dizideki ilk ses 1. derece (karar/başlangıç), sonraki sesler 2, 3, 4... derece olarak numaralandırılır.",
+    )
 
+# ------------------------------------------------------------
+# 1. Nota PDF / Görseli ve Sözler
+# ------------------------------------------------------------
 left, right = st.columns(2)
 with left:
-    st.subheader("1. Nota görseli")
-    image_file = st.file_uploader("Nota fotoğrafını yükleyin", type=["png", "jpg", "jpeg", "webp"])
-    if image_file:
-        st.image(image_file, caption=image_file.name, use_container_width=True)
+    st.subheader("1. Nota görseli veya PDF")
+    nota_file = st.file_uploader(
+        "Nota dosyası yükleyin",
+        type=["pdf", "png", "jpg", "jpeg", "webp"],
+    )
+    if nota_file is not None:
+        if nota_file.name.lower().endswith(".pdf"):
+            if HAS_PDFIUM:
+                pdf_doc = pdfium.PdfDocument(nota_file.getvalue())
+                page_count = len(pdf_doc)
+                page_idx = st.number_input(
+                    "PDF sayfa numarası",
+                    min_value=1,
+                    max_value=max(1, page_count),
+                    value=1,
+                    step=1,
+                )
+                bitmap = pdf_doc[int(page_idx) - 1].render(scale=2.0)
+                pil_img = bitmap.to_pil()
+                st.image(
+                    pil_img,
+                    caption=f"{nota_file.name} — Sayfa {int(page_idx)}/{page_count}",
+                    use_container_width=True,
+                )
+            else:
+                st.warning(
+                    "PDF görselleştirme için 'pypdfium2' kurulu değil (`pip install pypdfium2`). "
+                    "PNG/JPG görsel yükleyebilir veya PDF sayfasını görsele çevirebilirsiniz."
+                )
+        else:
+            st.image(nota_file, caption=nota_file.name, use_container_width=True)
 
 with right:
     st.subheader("2. Türkü sözleri")
@@ -127,15 +218,9 @@ with right:
     )
 
 # ------------------------------------------------------------
-# 4. Sözlük yönetimi ve içe/dışa aktarma
+# 3. Araştırmacı sözlüğü
 # ------------------------------------------------------------
 st.subheader("3. Araştırmacı sözlüğü")
-st.caption(
-    "Her satırda bir tema ve ana sözcük bulunur. 'Biçimler' alanına "
-    "virgülle ayırarak ekli biçimleri yazın. Eşleştirme aday üretir; "
-    "sözcüğün bağlamdaki tematik işlevini araştırmacı kararlaştırır."
-)
-
 upload_col, download_col = st.columns(2)
 with upload_col:
     dict_upload = st.file_uploader(
@@ -152,7 +237,7 @@ with upload_col:
                 if needed.issubset(loaded.columns):
                     st.session_state.dictionary_df = loaded[list(needed)].fillna("")
                     st.session_state.loaded_dict_signature = file_sig
-                    st.success("Sözlük yüklendi. Tabloyu inceleyip düzenleyebilirsiniz.")
+                    st.success("Sözlük yüklendi.")
                 else:
                     st.error("CSV sütunları Tema, Ana sözcük ve Biçimler olmalıdır.")
             except Exception as exc:
@@ -167,7 +252,7 @@ edited_dictionary = st.data_editor(
 )
 if st.button("Sözlük değişikliklerini uygula"):
     st.session_state.dictionary_df = edited_dictionary.copy()
-    st.success("Sözlük bu oturum için güncellendi. Kalıcı saklamak için CSV olarak indirin.")
+    st.success("Sözlük güncellendi.")
 
 with download_col:
     st.download_button(
@@ -178,7 +263,7 @@ with download_col:
     )
 
 # ------------------------------------------------------------
-# 5. Tematik aday tespiti
+# 4. Tematik sözcük tespiti
 # ------------------------------------------------------------
 st.subheader("4. Tematik sözcük tespiti")
 if lyrics.strip():
@@ -196,17 +281,17 @@ if lyrics.strip():
         forms = list(dict.fromkeys(forms + ([main_word] if main_word else [])))
 
         for form in forms:
-            normalized_form_tokens = tokenize(form)
-            if not normalized_form_tokens:
+            norm_tokens = tokenize(form)
+            if not norm_tokens:
                 continue
-            if len(normalized_form_tokens) == 1:
-                count = token_counts.get(normalized_form_tokens[0], 0)
+            if len(norm_tokens) == 1:
+                count = token_counts.get(norm_tokens[0], 0)
             else:
-                n = len(normalized_form_tokens)
+                n = len(norm_tokens)
                 count = sum(
                     1
                     for i in range(len(lyric_tokens) - n + 1)
-                    if lyric_tokens[i : i + n] == normalized_form_tokens
+                    if lyric_tokens[i : i + n] == norm_tokens
                 )
             if count:
                 candidates.append({
@@ -223,7 +308,6 @@ if lyrics.strip():
             .drop_duplicates(subset=["Tema", "Ana sözcük", "Metinde bulunan biçim"])
             .reset_index(drop=True)
         )
-        st.write("Aşağıdaki liste otomatik sınıflandırma değil, sözlük temelli aday listesidir.")
         approved_df = st.data_editor(
             candidate_df,
             use_container_width=True,
@@ -233,10 +317,10 @@ if lyrics.strip():
         )
         if st.button("Araştırmacı onaylarını kaydet"):
             st.session_state.approved_candidates = approved_df[approved_df["Onay"]].copy()
-            st.success(f"{len(st.session_state.approved_candidates)} eşleşme araştırmacı tarafından onaylandı.")
+            st.success(f"{len(st.session_state.approved_candidates)} eşleşme onaylandı.")
 
         if "approved_candidates" in st.session_state and not st.session_state.approved_candidates.empty:
-            st.markdown("**Onaylanmış eşleşmeler**")
+            st.markdown("**Onaylanmış tematik sözcükler**")
             st.dataframe(st.session_state.approved_candidates, use_container_width=True, hide_index=True)
     else:
         st.warning("Sözlükteki biçimlerle eşleşme bulunamadı.")
@@ -244,27 +328,40 @@ else:
     st.caption("Tematik sözcük taraması için önce türkü sözlerini girin.")
 
 # ------------------------------------------------------------
-# 6. Hece-nota-süre eşleştirmesi ve ezgisel analiz
+# 5. Hece–nota–süre eşleştirmesi ve makam / dizi analizi
 # ------------------------------------------------------------
-st.subheader("5. Hece–nota–süre eşleştirmesi ve ezgisel analiz")
+st.subheader("5. Hece–nota–süre eşleştirmesi ve makam/dizi analizi")
 st.markdown(
-    "Her satır bir heceyi veya melizm devam notasını temsil eder. "
-    "`occurrence` (opsiyonel) aynı sözcüğün eserdeki farklı geçişlerini ayırır (örn. 1, 2). "
-    "Melizm devam notalarında `syllable` alanına `~` yazabilirsiniz."
+    "Her satır bir heceyi veya melizm (`~`) notasını temsil eder. "
+    "Sayısal derece (`1, 2, 3...`), sol taraftaki **Makam / dizi sesleri** listesindeki sıraya göre verilir. "
+    "5 seslik ve 11 seslik eserlerin kıyaslanabilmesi için **0–1 (%) normalize konum** da hesaplanır."
 )
+
 example = (
     "occurrence,word,syllable,note,duration\n"
-    "1,sevdiğim,sev,Re4,1\n"
-    "1,sevdiğim,di,Mi4,2\n"
-    "1,sevdiğim,ğim,Sol4,3\n"
+    "1,sevdiğim,sev,La3,1\n"
+    "1,sevdiğim,di,Si3,2\n"
+    "1,sevdiğim,ğim,Mi4,3\n"
     "1,yâr,yâr,La4,2\n"
     "1,yâr,~,Sol4,2"
 )
 mapping_text = st.text_area("Eşleştirme tablosu (CSV)", value=example, height=160)
-st.caption("Nota örnekleri: Si3, Do4, Fa#4 veya C4.")
 
-if st.button("Ezgi analizini hesapla", type="primary"):
+if st.button("Makam ve tematik konum analizini hesapla", type="primary"):
     try:
+        # 1) Makam / dizi derece haritasını kur (1, 2, 3...)
+        scale_notes = [canonical_note_key(x) for x in re.split(r"[,\n;]+", scale_text) if x.strip()]
+        scale_notes = list(dict.fromkeys(scale_notes))
+        if len(scale_notes) < 2:
+            st.error("Makam / dizi için en az 2 ses tanımlayın (örn. La3, Si3, Do4, Re4, Mi4).")
+            st.stop()
+
+        degree_map: dict[str, int] = {n: idx + 1 for idx, n in enumerate(scale_notes)}
+        min_deg = 1
+        max_deg = len(scale_notes)
+        deg_span = max_deg - min_deg
+
+        # 2) Eşleştirme tablosunu oku ve doğrula
         df = pd.read_csv(BytesIO(mapping_text.encode("utf-8")))
         required = {"word", "syllable", "note", "duration"}
         if not required.issubset(df.columns):
@@ -277,50 +374,40 @@ if st.button("Ezgi analizini hesapla", type="primary"):
             df["occurrence"] = pd.to_numeric(df["occurrence"], errors="coerce").fillna(1).astype(int)
 
         df["duration"] = pd.to_numeric(df["duration"], errors="raise")
-        if df.empty:
-            st.error("Analiz tablosu boş.")
-            st.stop()
-        if (df["duration"] <= 0).any():
-            st.error("Süre değerleri sıfırdan büyük olmalıdır.")
+        if df.empty or (df["duration"] <= 0).any():
+            st.error("Tablo boş olamaz ve süre değerleri sıfırdan büyük olmalıdır.")
             st.stop()
         if df[["word", "syllable", "note"]].isna().any().any():
             st.error("Sözcük, hece ve nota alanları boş bırakılamaz.")
             st.stop()
 
-        # Karar sesi (opsiyonel)
-        decision_midi: int | None = None
-        if decision_note.strip():
-            decision_midi = note_to_midi(decision_note.strip())
+        df["norm_note"] = df["note"].apply(canonical_note_key)
 
-        df["midi"] = df["note"].apply(note_to_midi)
-        unique_pitches = sorted(df["midi"].unique())
-        rank_map = {pitch: i + 1 for i, pitch in enumerate(unique_pitches)}
-        df["pitch_rank"] = df["midi"].map(rank_map)
+        # Dizide doğrudan bulunmayan notalar varsa en yakın perdeden derece ata
+        scale_midi_pairs = sorted((note_to_midi_approx(n), degree_map[n]) for n in scale_notes)
 
-        pitch_min, pitch_max = int(df["midi"].min()), int(df["midi"].max())
-        pitch_range = pitch_max - pitch_min
+        def resolve_degree(n_key: str) -> int:
+            if n_key in degree_map:
+                return degree_map[n_key]
+            approx = note_to_midi_approx(n_key)
+            closest_deg = min(scale_midi_pairs, key=lambda pair: abs(pair[0] - approx))[1]
+            return closest_deg
 
-        if pitch_range == 0:
-            df["register"] = "Orta"
-            df["norm_pitch"] = 0.5
-        else:
-            lower_limit = pitch_min + pitch_range / 3
-            upper_limit = pitch_min + 2 * pitch_range / 3
+        df["dizi_derecesi"] = df["norm_note"].apply(resolve_degree)
+        # 0.0 (en pest / 1. derece) .. 1.0 (en tiz / son derece) standart konum
+        df["standart_konum_0_1"] = (df["dizi_derecesi"] - min_deg) / deg_span
+        df["standart_konum_pct"] = df["standart_konum_0_1"] * 100.0
 
-            def classify_register(pitch: int) -> str:
-                if pitch <= lower_limit:
-                    return "Pest"
-                if pitch <= upper_limit:
-                    return "Orta"
-                return "Tiz"
+        def classify_band(val_0_1: float) -> str:
+            if val_0_1 <= 1 / 3:
+                return "Pest bölge"
+            if val_0_1 <= 2 / 3:
+                return "Orta bölge"
+            return "Tiz bölge"
 
-            df["register"] = df["midi"].apply(classify_register)
-            df["norm_pitch"] = (df["midi"] - pitch_min) / pitch_range
+        df["bolge"] = df["standart_konum_0_1"].apply(classify_band)
 
-        if decision_midi is not None:
-            df["karar_farki_yarim_ton"] = df["midi"] - decision_midi
-
-        # Onaylanmış tematik kelimeleri eşleştir
+        # 3) Onaylanan tematik kelimeleri eşleştir
         approved_map: dict[str, set[str]] = {}
         if "approved_candidates" in st.session_state and not st.session_state.approved_candidates.empty:
             for _, r in st.session_state.approved_candidates.iterrows():
@@ -332,115 +419,113 @@ if st.button("Ezgi analizini hesapla", type="primary"):
             lambda w: ", ".join(sorted(approved_map[w])) if w in approved_map else "Tematik dışı"
         )
         df["is_new_syllable"] = df["syllable"].astype(str).str.strip() != "~"
-        df["weighted_rank"] = df["pitch_rank"] * df["duration"]
-        df["weighted_norm_pitch"] = df["norm_pitch"] * df["duration"]
+        df["w_deg"] = df["dizi_derecesi"] * df["duration"]
+        df["w_norm"] = df["standart_konum_0_1"] * df["duration"]
 
-        # Geçiş bazlı özet (aynı kelimenin farklı geçişleri ayrı satırda)
-        total_song_duration = float(df["duration"].sum())
-        agg_dict: dict[str, tuple[str, str]] = {
-            "weighted_rank_sum": ("weighted_rank", "sum"),
-            "weighted_norm_pitch_sum": ("weighted_norm_pitch", "sum"),
-            "Toplam süre": ("duration", "sum"),
-            "Hece sayısı": ("is_new_syllable", "sum"),
-        }
-        if decision_midi is not None:
-            df["weighted_decision_diff"] = df["karar_farki_yarim_ton"] * df["duration"]
-            agg_dict["weighted_decision_sum"] = ("weighted_decision_diff", "sum")
-
-        occ_summary = df.groupby(
-            ["occurrence", "word", "Tematik bağlam"], as_index=False
-        ).agg(**agg_dict)
-
-        occ_summary["Süre ağırlıklı sıra"] = (
-            occ_summary["weighted_rank_sum"] / occ_summary["Toplam süre"]
+        # 4) Geçiş (occurrence + word) bazlı özet
+        occ_df = (
+            df.groupby(["occurrence", "word", "Tematik bağlam"], as_index=False)
+            .agg(
+                w_deg_sum=("w_deg", "sum"),
+                w_norm_sum=("w_norm", "sum"),
+                Toplam_sure=("duration", "sum"),
+                Hece_sayisi=("is_new_syllable", "sum"),
+            )
         )
-        avg_norm_pitch = occ_summary["weighted_norm_pitch_sum"] / occ_summary["Toplam süre"]
-        duration_share = occ_summary["Toplam süre"] / total_song_duration
-        occ_summary["Öne çıkma skoru"] = avg_norm_pitch * (duration_share ** 0.5) * 100
+        occ_df["Ort. derece (1..N)"] = occ_df["w_deg_sum"] / occ_df["Toplam_sure"]
+        occ_df["Standart konum (0–1)"] = occ_df["w_norm_sum"] / occ_df["Toplam_sure"]
+        occ_df["Standart konum (%)"] = occ_df["Standart konum (0–1)"] * 100.0
+        occ_df = occ_df.drop(columns=["w_deg_sum", "w_norm_sum"])
 
-        if decision_midi is not None:
-            occ_summary["Ort. karar farkı (yarım ton)"] = (
-                occ_summary["weighted_decision_sum"] / occ_summary["Toplam süre"]
+        # 5) Sözcük bazlı özet (aynı sözcüğün tüm geçişlerinin süre ağırlıklı ortalaması)
+        word_df = (
+            df.groupby(["word", "Tematik bağlam"], as_index=False)
+            .agg(
+                w_deg_sum=("w_deg", "sum"),
+                w_norm_sum=("w_norm", "sum"),
+                Toplam_sure=("duration", "sum"),
+                Gecis_sayisi=("occurrence", "nunique"),
+            )
+        )
+        word_df["Ort. derece (1..N)"] = word_df["w_deg_sum"] / word_df["Toplam_sure"]
+        word_df["Standart konum (0–1)"] = word_df["w_norm_sum"] / word_df["Toplam_sure"]
+        word_df["Standart konum (%)"] = word_df["Standart konum (0–1)"] * 100.0
+        word_df = word_df.drop(columns=["w_deg_sum", "w_norm_sum"])
+
+        # 6) Tematik bağlam bazlı özet (sadece tematik olanlar + genel kıyas)
+        thematic_only = df[df["Tematik bağlam"] != "Tematik dışı"].copy()
+        if not thematic_only.empty:
+            theme_df = (
+                thematic_only.groupby("Tematik bağlam", as_index=False)
+                .agg(
+                    w_deg_sum=("w_deg", "sum"),
+                    w_norm_sum=("w_norm", "sum"),
+                    Toplam_sure=("duration", "sum"),
+                    Sozcuk_sayisi=("word", "nunique"),
+                )
+            )
+            theme_df["Ort. derece (1..N)"] = theme_df["w_deg_sum"] / theme_df["Toplam_sure"]
+            theme_df["Standart konum (0–1)"] = theme_df["w_norm_sum"] / theme_df["Toplam_sure"]
+            theme_df["Standart konum (%)"] = theme_df["Standart konum (0–1)"] * 100.0
+            theme_df = theme_df.drop(columns=["w_deg_sum", "w_norm_sum"])
+        else:
+            theme_df = pd.DataFrame()
+
+        # Üst özet metrikleri
+        st.success("Analiz tamamlandı.")
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Makam / dizi", makam_adi or "Belirtilmedi")
+        m2.metric("Dizi genişliği (ses sayısı)", f"{max_deg} ses (1–{max_deg})")
+        m3.metric("Gerçek hece sayısı", int(df["is_new_syllable"].sum()))
+        m4.metric("Tematik satır sayısı", int((df["Tematik bağlam"] != "Tematik dışı").sum()))
+
+        with st.expander("Tanımlanan makam / dizi derece tablosu (1, 2, 3...)"):
+            deg_table = pd.DataFrame([
+                {
+                    "Derece": idx + 1,
+                    "Ses": n,
+                    "Standart konum (0–1)": round(idx / deg_span, 3),
+                    "Standart konum (%)": round((idx / deg_span) * 100, 1),
+                }
+                for idx, n in enumerate(scale_notes)
+            ])
+            st.dataframe(deg_table, use_container_width=True, hide_index=True)
+
+        if not theme_df.empty:
+            st.markdown("### Tematik kelime / bağlam ortalamaları (farklı genişlikler için standartlaştırılmış)")
+            st.dataframe(theme_df.round(3), use_container_width=True, hide_index=True)
+            st.bar_chart(theme_df.set_index("Tematik bağlam")[["Standart konum (%)", "Ort. derece (1..N)"]])
+        else:
+            st.info(
+                "Henüz onaylanmış tematik sözcük yok veya sözlükteki kelimeler tabloyla eşleşmedi. "
+                "Aşağıdaki sözcük ve geçiş tabloları tüm sözcükler için hesaplandı."
             )
 
-        # Pest / Orta / Tiz süre yüzdeleri (geçiş bazında)
-        register_order = ["Pest", "Orta", "Tiz"]
-        reg_pivot = df.pivot_table(
-            index=["occurrence", "word"],
-            columns="register",
-            values="duration",
-            aggfunc="sum",
-            fill_value=0.0,
+        st.markdown("### Sözcük bazında ortalama (1..N derece ve %0–%100 standart konum)")
+        st.dataframe(word_df.round(3), use_container_width=True, hide_index=True)
+        st.bar_chart(word_df.set_index("word")[["Standart konum (%)", "Ort. derece (1..N)"]])
+
+        st.markdown("### Geçiş bazında detaylı tablo")
+        st.dataframe(occ_df.round(3), use_container_width=True, hide_index=True)
+
+        st.markdown("### Hece–nota satır verisi")
+        st.dataframe(
+            df[["occurrence", "word", "syllable", "note", "dizi_derecesi", "standart_konum_0_1", "bolge", "duration", "Tematik bağlam"]].round(3),
+            use_container_width=True,
+            hide_index=True,
         )
-        for cat in register_order:
-            if cat not in reg_pivot.columns:
-                reg_pivot[cat] = 0.0
-        reg_pivot = reg_pivot[register_order]
-        reg_pct = reg_pivot.div(reg_pivot.sum(axis=1), axis=0) * 100
-        reg_pct.columns = [f"{cat} (%)" for cat in register_order]
-        occ_summary = occ_summary.merge(reg_pct.reset_index(), on=["occurrence", "word"], how="left")
-
-        drop_cols = ["weighted_rank_sum", "weighted_norm_pitch_sum"]
-        if decision_midi is not None:
-            drop_cols.append("weighted_decision_sum")
-        occ_summary = occ_summary.drop(columns=drop_cols)
-
-        st.success("Hesaplama tamamlandı.")
-        c1, c2, c3, c4 = st.columns(4)
-        c1.metric("Eşleştirilen satır", len(df))
-        c2.metric("Gerçek hece sayısı", int(df["is_new_syllable"].sum()))
-        c3.metric("Farklı ses", len(unique_pitches))
-        c4.metric("Makam / ayak", makam if makam else "Belirtilmedi")
-
-        st.markdown("### Nota sıralaması")
-        pitch_rows = []
-        for p in unique_pitches:
-            sample_note = next((n for n in df["note"] if note_to_midi(n) == p), str(p))
-            row_item = {
-                "Nota": sample_note,
-                "Sayısal konum": rank_map[p],
-                "MIDI": p,
-            }
-            if decision_midi is not None:
-                row_item["Karar farkı (yarım ton)"] = int(p - decision_midi)
-            pitch_rows.append(row_item)
-        st.dataframe(pd.DataFrame(pitch_rows), use_container_width=True, hide_index=True)
-
-        st.markdown("### Hece / nota satır verisi")
-        hece_cols = ["occurrence", "word", "syllable", "note", "duration", "pitch_rank", "register", "Tematik bağlam"]
-        if decision_midi is not None:
-            hece_cols.insert(6, "karar_farki_yarim_ton")
-        st.dataframe(df[hece_cols], use_container_width=True, hide_index=True)
-
-        st.markdown("### Sözcük geçişi bazında ezgisel analiz")
-        st.dataframe(occ_summary.round(3), use_container_width=True, hide_index=True)
-
-        occ_summary["Etiket"] = occ_summary["word"] + " (#" + occ_summary["occurrence"].astype(str) + ")"
-
-        st.markdown("### Pest–Orta–Tiz süre dağılımı (%)")
-        st.bar_chart(occ_summary.set_index("Etiket")[["Pest (%)", "Orta (%)", "Tiz (%)"]])
-
-        st.markdown("### Süre ağırlıklı ezgisel sıra ve öne çıkma skoru")
-        st.bar_chart(occ_summary.set_index("Etiket")[["Süre ağırlıklı sıra", "Öne çıkma skoru"]])
 
         st.download_button(
-            "Geçiş analiz tablosunu CSV olarak indir",
-            data=occ_summary.round(3).to_csv(index=False).encode("utf-8-sig"),
-            file_name="turkuanaliz_gecis_analizi.csv",
+            "Sözcük bazlı analiz CSV indir",
+            data=word_df.round(3).to_csv(index=False).encode("utf-8-sig"),
+            file_name="turkuanaliz_sozcuk_konum_analizi.csv",
             mime="text/csv",
         )
 
-        st.caption(
-            "Yöntem notu: Perde sıralaması eser içindeki farklı seslere göre oluşturulur. "
-            "Pest–orta–tiz bölgeleri eserin en pest ve en tiz perdeleri arasındaki "
-            "aralığın üçe bölünmesiyle belirlenir. Öne çıkma skoru, normalize perde "
-            "yüksekliği ile süre payının karekökünün çarpımıyla türetilmiştir."
-        )
     except Exception as exc:
-        st.error(f"Veri okunamadı veya hesaplanamadı: {exc}")
+        st.error(f"Hesaplama sırasında hata oluştu: {exc}")
 
 st.divider()
 st.caption(
-    "TürküAnaliz MVP · Araştırmacı denetimli prototip · "
-    "Bilimsel sonuçlar için veri, sözlük ve bağlamsal sınıflandırma kontrolü gereklidir."
+    "TürküAnaliz · Araştırmacı denetimli makam/dizi ve tematik sözcük konum analizi"
 )

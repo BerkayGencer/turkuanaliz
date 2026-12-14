@@ -8,7 +8,7 @@ import streamlit as st
 
 st.set_page_config(page_title="TürküAnaliz · MusicXML", page_icon="🎼", layout="wide")
 st.title("🎼 TürküAnaliz")
-st.caption("MusicXML üzerinden seyir/durak/güçlü tabanlı makam tespiti, pest–tiz derece ataması ve tematik ses hareketi analizi")
+st.caption("MusicXML üzerinden makam tespiti, pest–tiz derece ataması ve metin tabanlı tematik kelime ezgi analizi")
 
 # ------------------------------------------------------------
 # 1. Nota ve Perde Yardımcıları (Pesten Tize Sıralama)
@@ -48,13 +48,12 @@ def canonical_note_key(note: str) -> str:
         ("do", "Do"),
     ]:
         if lower_s.startswith(prefix_tr):
-            rest = s[len(prefix_tr) :]
+            rest = s[len(prefix_tr):]
             return re.sub(r"\s+", "", canonical_tr + rest)
     return re.sub(r"\s+", "", s[0].upper() + s[1:])
 
 
 def note_pitch_class(note: str) -> str:
-    """Oktav numarası olmadan temel perde sınıfını döndürür (örn. 'La4' -> 'La', 'Sol3' -> 'Sol')."""
     ck = canonical_note_key(note)
     m = re.match(r"^([A-Za-z]+)", ck)
     return m.group(1).capitalize() if m else ck
@@ -83,27 +82,25 @@ def note_to_midi_approx(note: str) -> float:
 
 
 def sort_notes_low_to_high(notes: list[str]) -> list[str]:
-    """Perdeleri pestten tize (düşük MIDI'den yüksek MIDI'ye) sıralar."""
     unique_notes = [n for n in dict.fromkeys(canonical_note_key(x) for x in notes if x and x.strip())]
     return sorted(unique_notes, key=lambda n: note_to_midi_approx(n))
 
 
 # ------------------------------------------------------------
-# 2. Türkçe Normalizasyon ve Kök/Biçim Eşleşmesi
+# 2. Türkçe Normalizasyon ve Metin Ayrıştırma
 # ------------------------------------------------------------
 COMMON_TR_SUFFIXES = (
     "iyorum", "iyor", "uyor", "üyor", "urum", "ürüm",
     "larimiz", "lerimiz", "lariniz", "leriniz",
     "larim", "lerim", "larin", "lerin", "lari", "leri",
     "lardan", "lerden", "larda", "lerde", "lara", "lere",
-    "imiz", "umuz", "umuz", "umuz", "iniz", "unuz", "ünüz",
+    "imiz", "umuz", "iniz", "unuz", "ünüz",
     "dan", "den", "tan", "ten", "nda", "nde", "ndan", "nden",
-    "lar", "ler", "dim", "dim", "dum", "düm", "tim", "tim", "tum", "tüm",
-    "di", "di", "du", "dü", "ti", "ti", "tu", "tü",
-    "mis", "mis", "mus", "mus",
-    "im", "im", "um", "um", "in", "in", "un", "un",
-    "si", "si", "su", "su", "yi", "yi", "yu", "yu",
-    "da", "de", "ta", "te", "ya", "ye", "a", "e", "i", "u",
+    "lar", "ler", "dim", "dum", "düm", "tim", "tum", "tüm",
+    "di", "du", "dü", "ti", "tu", "tü",
+    "mis", "mus", "im", "um", "in", "un",
+    "si", "su", "yi", "yu", "da", "de", "ta", "te", "ya", "ye",
+    "a", "e", "i", "u",
 )
 
 
@@ -120,8 +117,15 @@ def normalize_text(value: object) -> str:
     return "".join(ch for ch in text if not unicodedata.combining(ch))
 
 
-def tokenize(value: object) -> list[str]:
-    return re.findall(r"[a-z0-9]+", normalize_text(value))
+def tokenize_letters_only(value: object) -> list[str]:
+    """Noktalama işaretlerini temizler, Türkçe harfleri koruyarak kelimeleri çıkarır."""
+    cleaned = re.sub(r"[^a-zA-ZçğıöşüÇĞİÖŞÜâîûÂÎÛ']+", " ", str(value))
+    words = []
+    for w in cleaned.split():
+        w_clean = w.strip("'")
+        if len(normalize_text(w_clean)) >= 2:
+            words.append(w_clean)
+    return words
 
 
 def stem_variants_tr(word_token: str) -> set[str]:
@@ -129,7 +133,7 @@ def stem_variants_tr(word_token: str) -> set[str]:
     if len(word_token) >= 4:
         for suf in sorted(COMMON_TR_SUFFIXES, key=len, reverse=True):
             if word_token.endswith(suf) and len(word_token) - len(suf) >= 2:
-                stem = word_token[: -len(suf)]
+                stem = word_token[:-len(suf)]
                 variants.add(stem)
                 for a, b in [("b", "p"), ("d", "t"), ("g", "k"), ("p", "b"), ("t", "d"), ("k", "g")]:
                     if stem.endswith(a):
@@ -203,10 +207,10 @@ MAKAM_PROFILES = {
 
 
 # ------------------------------------------------------------
-# 4. MusicXML Ayrıştırıcı ve Makam Tespit Motoru
+# 4. MusicXML Ayrıştırıcı ve Karakter-Nota Hizalama Motoru
 # ------------------------------------------------------------
-def parse_musicxml_full(uploaded_file, merge_syllables: bool = True) -> tuple[pd.DataFrame, dict]:
-    """MusicXML/MXL dosyasından nota-hece-sözcük-ölçü tablosu ve makam ipuçlarını çıkarır."""
+def parse_musicxml_notes_and_syllables(uploaded_file) -> tuple[pd.DataFrame, dict]:
+    """MusicXML/MXL dosyasından nota, ölçü, süre ve ham hece dizisini çıkarır."""
     raw = uploaded_file.getvalue()
     if uploaded_file.name.lower().endswith(".mxl"):
         with zipfile.ZipFile(BytesIO(raw), "r") as zf:
@@ -237,10 +241,6 @@ def parse_musicxml_full(uploaded_file, merge_syllables: bool = True) -> tuple[pd
 
     rows = []
     measure_end_notes: list[str] = []
-    current_word = ""
-    word_seq = 0
-    pending_syllable_parts: list[str] = []
-    has_explicit_syllabic_chain = False
     event_idx = 0
 
     measures = root.findall(".//measure")
@@ -291,86 +291,22 @@ def parse_musicxml_full(uploaded_file, merge_syllables: bool = True) -> tuple[pd
                     dur_beats = 1.0
 
             lyric_el = note_el.find("./lyric")
-            raw_syl_attr = ""
+            raw_syl = ""
             if lyric_el is not None:
-                syllabic_el = lyric_el.find("./syllabic")
                 text_el = lyric_el.find("./text")
-                raw_syl_attr = (text_el.text or "").strip() if text_el is not None else ""
-                syl_text = raw_syl_attr
-                syl_type = (syllabic_el.text or "").strip().lower() if syllabic_el is not None else ""
+                if text_el is not None and text_el.text:
+                    raw_syl = text_el.text.strip()
 
-                clean_part = re.sub(r"^[-_]+|[-_]+$", "", syl_text).strip()
-
-                if syl_type == "begin":
-                    has_explicit_syllabic_chain = True
-                    word_seq += 1
-                    pending_syllable_parts = [clean_part] if clean_part else []
-                    current_word = clean_part if clean_part else f"sozcuk_{word_seq}"
-                    syl_label = clean_part if clean_part else "~"
-
-                elif syl_type in ("middle", "end"):
-                    has_explicit_syllabic_chain = True
-                    if clean_part:
-                        if not pending_syllable_parts:
-                            word_seq += 1
-                        pending_syllable_parts.append(clean_part)
-                    syl_label = clean_part if clean_part else "~"
-
-                    if syl_type == "end":
-                        if pending_syllable_parts:
-                            resolved_w = "".join(pending_syllable_parts)
-                            target_seq = word_seq
-                            for prev_r in reversed(rows):
-                                if prev_r["_word_seq"] == target_seq:
-                                    prev_r["word"] = resolved_w
-                                else:
-                                    break
-                            current_word = resolved_w
-                        pending_syllable_parts = []
-
-                elif syl_type == "single":
-                    has_explicit_syllabic_chain = True
-                    pending_syllable_parts = []
-                    word_seq += 1
-                    current_word = clean_part if clean_part else f"sozcuk_{word_seq}"
-                    syl_label = clean_part if clean_part else "~"
-
-                else:
-                    # <syllabic> etiketi yoksa: yalnızca önceki hece açıkça tire/alt çizgi
-                    # ile bittiyse ve merge_syllables aktifse birleştir; aksi halde yeni sözcük başlat.
-                    if clean_part:
-                        prev_ended_with_hyphen = bool(
-                            rows and re.search(r"[-_]+$", str(rows[-1].get("_raw_syl_text", "")))
-                        )
-                        if merge_syllables and prev_ended_with_hyphen and current_word and not has_explicit_syllabic_chain:
-                            new_word = f"{current_word}{clean_part}"
-                            target_seq = word_seq
-                            for prev_r in reversed(rows):
-                                if prev_r["_word_seq"] == target_seq:
-                                    prev_r["word"] = new_word
-                                else:
-                                    break
-                            current_word = new_word
-                        else:
-                            word_seq += 1
-                            current_word = clean_part
-                        syl_label = clean_part
-                    else:
-                        syl_label = "~"
-            else:
-                if not current_word:
-                    word_seq = max(word_seq, 1)
-                    current_word = f"sozcuk_{word_seq}"
-                syl_label = "~"
+            clean_syl = re.sub(r"[^a-zA-ZçğıöşüÇĞİÖŞÜâîûÂÎÛ]", "", raw_syl)
+            norm_syl = normalize_text(clean_syl)
 
             event_idx += 1
             rows.append({
                 "event_idx": event_idx,
                 "measure": m_num_attr,
-                "_word_seq": word_seq,
-                "_raw_syl_text": raw_syl_attr,
-                "word": current_word,
-                "syllable": syl_label,
+                "raw_syllable": raw_syl if raw_syl else "~",
+                "clean_syllable": clean_syl if clean_syl else "~",
+                "norm_syllable": norm_syl,
                 "note": note_str,
                 "midi_approx": note_to_midi_approx(note_str),
                 "duration": dur_beats,
@@ -384,19 +320,6 @@ def parse_musicxml_full(uploaded_file, merge_syllables: bool = True) -> tuple[pd
 
     df = pd.DataFrame(rows)
 
-    # Her sözcük geçişine (occurrence) numara ver
-    occ_counter: dict[tuple[str, int], int] = {}
-    occurrences = []
-    for _, r in df.iterrows():
-        key = (normalize_text(r["word"]), int(r["_word_seq"]))
-        if key not in occ_counter:
-            nw = normalize_text(r["word"])
-            prev_same_word_seqs = {k[1] for k in occ_counter if k[0] == nw}
-            occ_counter[key] = len(prev_same_word_seqs) + 1
-        occurrences.append(occ_counter[key])
-    df["occurrence"] = occurrences
-
-    # Seyir, Durak, Güçlü özet metrikleri
     dur_by_note = df.groupby("note")["duration"].sum().to_dict()
     sorted_by_dur = sorted(dur_by_note.items(), key=lambda x: x[1], reverse=True)
 
@@ -419,8 +342,8 @@ def parse_musicxml_full(uploaded_file, merge_syllables: bool = True) -> tuple[pd
 
     n_total = len(df)
     q1 = df.iloc[: max(1, n_total // 4)]["midi_approx"].mean()
-    q_mid = df.iloc[max(1, n_total // 4) : max(2, (3 * n_total) // 4)]["midi_approx"].mean()
-    q_end = df.iloc[max(1, (3 * n_total) // 4) :]["midi_approx"].mean()
+    q_mid = df.iloc[max(1, n_total // 4): max(2, (3 * n_total) // 4)]["midi_approx"].mean()
+    q_end = df.iloc[max(1, (3 * n_total) // 4):]["midi_approx"].mean()
 
     if q_end > q1 + 1.5 and q_mid >= q1:
         seyir_tipi = "Çıkıcı seyir"
@@ -447,8 +370,68 @@ def parse_musicxml_full(uploaded_file, merge_syllables: bool = True) -> tuple[pd
     return df, meta
 
 
+def align_selected_words_to_xml(
+    df_notes: pd.DataFrame,
+    selected_words: list[str],
+    word_theme_map: dict[str, str],
+) -> pd.DataFrame:
+    """
+    MusicXML'deki ham heceleri kesintisiz karakter akışına dönüştürür ve
+    kullanıcının işaretlediği tam kelimeleri tüm geçişleriyle nota olaylarına eşler.
+    """
+    char_stream_parts: list[str] = []
+    char_to_row_idx: list[int] = []
+
+    for row_idx, r in df_notes.iterrows():
+        nsyl = str(r["norm_syllable"])
+        if nsyl:
+            char_stream_parts.append(nsyl)
+            char_to_row_idx.extend([row_idx] * len(nsyl))
+
+    full_char_stream = "".join(char_stream_parts)
+    if not full_char_stream or not selected_words:
+        return pd.DataFrame()
+
+    aligned_records = []
+    for display_word in selected_words:
+        norm_target = normalize_text(re.sub(r"[^a-zA-ZçğıöşüÇĞİÖŞÜâîûÂÎÛ]", "", display_word))
+        if not norm_target:
+            continue
+
+        occ_num = 0
+        search_start = 0
+        while True:
+            pos = full_char_stream.find(norm_target, search_start)
+            if pos == -1:
+                break
+            occ_num += 1
+            end_pos = pos + len(norm_target) - 1
+            matched_row_indices = sorted(set(char_to_row_idx[pos : end_pos + 1]))
+
+            # Kelimenin son hecesinden hemen sonra gelen melismatik (hecesiz '~') uzatma notalarını da dahil et
+            last_idx = matched_row_indices[-1]
+            next_idx = last_idx + 1
+            while next_idx < len(df_notes) and df_notes.loc[next_idx, "norm_syllable"] == "":
+                matched_row_indices.append(next_idx)
+                next_idx += 1
+
+            for r_idx in matched_row_indices:
+                note_row = df_notes.loc[r_idx].to_dict()
+                note_row["word"] = display_word
+                note_row["norm_word"] = norm_target
+                note_row["occurrence"] = occ_num
+                note_row["Tema"] = word_theme_map.get(norm_target, "Seçili Kelime")
+                aligned_records.append(note_row)
+
+            search_start = pos + len(norm_target)
+
+    if not aligned_records:
+        return pd.DataFrame()
+
+    return pd.DataFrame(aligned_records)
+
+
 def detect_makam_from_xml(meta: dict) -> tuple[str, list[dict]]:
-    """Oktavdan bağımsız durak, güçlü, seyir ve perde sınıfı örtüşmesine göre makam puanlar."""
     final_n = canonical_note_key(meta["final_note"])
     guclu_n = canonical_note_key(meta["guclu_note"])
     final_pc = note_pitch_class(final_n)
@@ -519,12 +502,12 @@ def detect_makam_from_xml(meta: dict) -> tuple[str, list[dict]]:
 
 
 # ------------------------------------------------------------
-# 5. Varsayılan Tematik Sözlük
+# 5. Varsayılan Tematik Sözlük (Otomatik Öneri İşaretlemesi İçin)
 # ------------------------------------------------------------
 DEFAULT_THEMATIC_ROWS = [
     {"Tema": "Sevgi / Aşk", "Ana sözcük": "sevgi", "Biçimler": "sevgi, sevgim, sevgisi, sevdi, sevdim, sevdiğim, sevdiğini, seviyorum, severim, seversin"},
     {"Tema": "Sevgi / Aşk", "Ana sözcük": "aşk", "Biçimler": "aşk, aşkı, aşkım, aşkın, aşkla, aşkına, aşktan"},
-    {"Tema": "Sevgi / Aşk", "Ana sözcük": "yâr", "Biçimler": "yâr, yârim, yârin, yar, yarim, yarimi, yarin, yari"},
+    {"Tema": "Sevgi / Aşk", "Ana sözcük": "yâr", "Biçimler": "yâr, yârim, yârimi, yârin, yar, yarim, yarimi, yarin, yari"},
     {"Tema": "Sevgi / Aşk", "Ana sözcük": "yanmak", "Biçimler": "yanarım, yanarsın, yandım, yanıyorum, yanmasın"},
     {"Tema": "Ayrılık / Hasret", "Ana sözcük": "ayrılık", "Biçimler": "ayrılık, ayrıldım, ayrıldık, ayrılığın, hasret, hasretim, yitirdim"},
     {"Tema": "Ayrılık / Hasret", "Ana sözcük": "gitmek", "Biçimler": "gittin, gitti, gittim, gidiyorum, elveda"},
@@ -536,8 +519,8 @@ DEFAULT_THEMATIC_ROWS = [
 
 if "dict_df" not in st.session_state:
     st.session_state.dict_df = pd.DataFrame(DEFAULT_THEMATIC_ROWS)
-if "xml_df" not in st.session_state:
-    st.session_state.xml_df = None
+if "xml_notes_df" not in st.session_state:
+    st.session_state.xml_notes_df = None
 if "xml_meta" not in st.session_state:
     st.session_state.xml_meta = None
 if "makam_candidates" not in st.session_state:
@@ -549,11 +532,11 @@ if "scale_notes_ordered" not in st.session_state:
 
 
 # ------------------------------------------------------------
-# Kenar Çubuğu: Tematik Sözlük Yönetimi
+# Kenar Çubuğu: Tematik Sözlük Yönetimi (Öneri İşaretleme Yardımcısı)
 # ------------------------------------------------------------
 with st.sidebar:
-    st.header("Tematik Sözlük")
-    st.caption("MusicXML'deki sözcükler yalnızca bu sözlükteki tematik kelimelerle eşleştirilir.")
+    st.header("Tematik Öneri Sözlüğü")
+    st.caption("Yapıştırdığınız türkü sözlerindeki kelimeler bu sözlükle eşleşirse kutucuklarda otomatik işaretli önerilir.")
     edited_dict = st.data_editor(
         st.session_state.dict_df,
         num_rows="dynamic",
@@ -568,14 +551,9 @@ with st.sidebar:
 
 
 # ------------------------------------------------------------
-# ADIM 1: MusicXML Yükleme ve Seyir / Durak / Güçlü Makam Tespiti
+# ADIM 1: MusicXML Yükleme ve Makam Tespiti
 # ------------------------------------------------------------
 st.header("1. MusicXML Yükleme ve Makam Tespiti")
-merge_syl_toggle = st.checkbox(
-    "Ayrı gelen heceleri sözcükte otomatik birleştir (örn. Yi + tir + dim → yitirdim)",
-    value=True,
-    key="merge_syl_toggle",
-)
 mxl_upload = st.file_uploader(
     "Analiz edilecek MusicXML veya MXL dosyasını yükleyin",
     type=["musicxml", "xml", "mxl"],
@@ -584,17 +562,13 @@ mxl_upload = st.file_uploader(
 
 if mxl_upload is not None:
     try:
-        df_xml, meta_xml = parse_musicxml_full(mxl_upload, merge_syllables=merge_syl_toggle)
-        st.session_state.xml_df = df_xml
+        df_notes_xml, meta_xml = parse_musicxml_notes_and_syllables(mxl_upload)
+        st.session_state.xml_notes_df = df_notes_xml
         st.session_state.xml_meta = meta_xml
         best_m, candidates_m = detect_makam_from_xml(meta_xml)
         st.session_state.makam_candidates = candidates_m
-        if (
-            st.session_state.get("last_loaded_mxl_name") != mxl_upload.name
-            or st.session_state.get("last_merge_state") != merge_syl_toggle
-        ):
+        if st.session_state.get("last_loaded_mxl_name") != mxl_upload.name:
             st.session_state.last_loaded_mxl_name = mxl_upload.name
-            st.session_state.last_merge_state = merge_syl_toggle
             st.session_state.selected_makam = best_m
             combined = sort_notes_low_to_high(
                 MAKAM_PROFILES[best_m]["scale"] + meta_xml["all_notes_low_to_high"]
@@ -603,9 +577,9 @@ if mxl_upload is not None:
     except Exception as exc:
         st.error(f"MusicXML ayrıştırılamadı: {exc}")
 
-if st.session_state.xml_df is not None and st.session_state.xml_meta is not None:
+if st.session_state.xml_notes_df is not None and st.session_state.xml_meta is not None:
     meta = st.session_state.xml_meta
-    df_xml = st.session_state.xml_df
+    df_notes_xml = st.session_state.xml_notes_df
 
     c1, c2, c3, c4, c5 = st.columns(5)
     c1.metric("Başlangıç / İlk Ses", meta["first_note"])
@@ -683,155 +657,205 @@ if st.session_state.xml_df is not None and st.session_state.xml_meta is not None
     st.dataframe(deg_df, use_container_width=True, hide_index=True)
 
     # ------------------------------------------------------------
-    # ADIM 3: MusicXML Üzerinden Yalnızca Tematik Kelime Tespiti
+    # ADIM 3: Türkü Sözleri Metin Girişi ve Kelime Seçimi
     # ------------------------------------------------------------
-    st.header("3. MusicXML Üzerinden Tematik Kelime Tespiti")
+    st.header("3. Türkü Sözlerinden Kelime Seçimi ve Ezgisel Analiz")
 
-    degree_lookup = {n: idx + 1 for idx, n in enumerate(ordered_scale)}
-    midi_pairs = sorted((note_to_midi_approx(n), degree_lookup[n]) for n in ordered_scale)
-
-    def map_note_to_degree(n_str: str) -> int:
-        ck = canonical_note_key(n_str)
-        if ck in degree_lookup:
-            return degree_lookup[ck]
-        approx = note_to_midi_approx(ck)
-        return min(midi_pairs, key=lambda pair: abs(pair[0] - approx))[1]
-
-    df_analiz = df_xml.copy()
-    df_analiz["sayi_derecesi"] = df_analiz["note"].apply(map_note_to_degree)
-    df_analiz["standart_konum_0_1"] = (df_analiz["sayi_derecesi"] - 1) / deg_span
-    df_analiz["standart_konum_pct"] = df_analiz["standart_konum_0_1"] * 100.0
-    df_analiz["norm_word"] = df_analiz["word"].apply(normalize_text)
-
-    dict_active = st.session_state.dict_df.fillna("")
-    matched_theme_map: dict[str, set[str]] = {}
-
-    unique_xml_words = [w for w in df_analiz["word"].unique() if not normalize_text(w).startswith("sozcuk_")]
-    for xw in unique_xml_words:
-        xtoks = tokenize(xw)
-        if not xtoks:
-            continue
-        x_main = xtoks[0]
-        for _, drow in dict_active.iterrows():
-            tema = str(drow.get("Tema", "")).strip() or "Tema"
-            ana = str(drow.get("Ana sözcük", "")).strip()
-            bicimler = [b.strip() for b in str(drow.get("Biçimler", "")).split(",") if b.strip()]
-            all_forms = bicimler + ([ana] if ana else [])
-            for f in all_forms:
-                ftoks = tokenize(f)
-                if ftoks and form_matches_token(ftoks[0], x_main):
-                    label = f"{tema} ({ana})" if ana else tema
-                    matched_theme_map.setdefault(normalize_text(xw), set()).add(label)
-
-    df_analiz["Tema"] = df_analiz["norm_word"].map(
-        lambda nw: ", ".join(sorted(matched_theme_map[nw])) if nw in matched_theme_map else ""
+    lyrics_input = st.text_area(
+        "Türkü sözlerini buraya yapıştırın (doğru kelime sınırları bu metinden alınır)",
+        placeholder="Örn:\nGesi bağlarında dolanıyorum\nYitirdim yârimi aman aranıyorum...",
+        height=150,
+        key="lyrics_text_area",
     )
-    df_thematic = df_analiz[df_analiz["Tema"] != ""].copy()
 
-    if df_thematic.empty:
-        st.warning(
-            "MusicXML içindeki hece/sözcük verilerinde güncellenmiş tematik sözlükle eşleşen kelime bulunamadı. "
-            "Kenar çubuğundaki tematik sözlüğe MusicXML'deki sözcük biçimlerini ekleyip 'Sözlüğü güncelle' butonuna basabilirsin."
-        )
-        with st.expander("MusicXML'de tespit edilen tüm sözcükleri gör"):
-            st.write(", ".join(unique_xml_words) if unique_xml_words else "Sözcük etiketi (<lyric>) bulunamadı.")
+    if not lyrics_input.strip():
+        st.info("Yukarıdaki kutuya türkü sözlerini yapıştırdığınızda kelimeler tespit edilip seçim kutucukları halinde listelenecektir.")
     else:
-        occ_records = []
-        for (nw, w_raw, occ, tema), grp in df_thematic.groupby(
-            ["norm_word", "word", "occurrence", "Tema"], as_index=False
-        ):
-            grp = grp.sort_values("event_idx")
-            tot_dur = grp["duration"].sum()
-            w_avg_deg = float((grp["sayi_derecesi"] * grp["duration"]).sum() / max(tot_dur, 1e-6))
-            w_avg_pct = float((grp["standart_konum_pct"] * grp["duration"]).sum() / max(tot_dur, 1e-6))
+        raw_tokens = tokenize_letters_only(lyrics_input)
+        unique_words: list[str] = []
+        seen_norms: set[str] = set()
+        for tok in raw_tokens:
+            nt = normalize_text(tok)
+            if nt not in seen_norms:
+                seen_norms.add(nt)
+                unique_words.append(tok)
 
-            first_deg = float(grp.iloc[0]["sayi_derecesi"])
-            last_deg = float(grp.iloc[-1]["sayi_derecesi"])
-            net_shift = last_deg - first_deg
+        dict_active = st.session_state.dict_df.fillna("")
+        suggested_theme_map: dict[str, str] = {}
 
-            diffs = grp["sayi_derecesi"].diff().dropna()
-            up_steps = int((diffs > 0).sum())
-            down_steps = int((diffs < 0).sum())
+        for uw in unique_words:
+            nuw = normalize_text(uw)
+            matched_labels = set()
+            for _, drow in dict_active.iterrows():
+                tema = str(drow.get("Tema", "")).strip() or "Tema"
+                ana = str(drow.get("Ana sözcük", "")).strip()
+                bicimler = [b.strip() for b in str(drow.get("Biçimler", "")).split(",") if b.strip()]
+                all_forms = bicimler + ([ana] if ana else [])
+                for f in all_forms:
+                    nf = normalize_text(re.sub(r"[^a-zA-ZçğıöşüÇĞİÖŞÜâîûÂÎÛ]", "", f))
+                    if nf and form_matches_token(nf, nuw):
+                        matched_labels.add(f"{tema} ({ana})" if ana else tema)
+            if matched_labels:
+                suggested_theme_map[nuw] = ", ".join(sorted(matched_labels))
 
-            if abs(net_shift) < 0.25 and up_steps == 0 and down_steps == 0:
-                yon = "Durağan (↔)"
-            elif net_shift > 0.25 and up_steps >= down_steps:
-                yon = f"Tize doğru (↑ +{net_shift:.1f} derece)"
-            elif net_shift < -0.25 and down_steps >= up_steps:
-                yon = f"Pese doğru (↓ {net_shift:.1f} derece)"
+        st.markdown("#### Analiz Edilecek Kelimeleri İşaretleyin")
+        st.caption("Tematik sözlükle eşleşen kelimeler otomatik işaretli gelir; istediğiniz kelimeleri ekleyip çıkarabilirsiniz.")
+
+        col_btn1, col_btn2, _ = st.columns([1.2, 1.2, 4])
+        with col_btn1:
+            if st.button("Yalnızca tematik önerileri seç"):
+                for uw in unique_words:
+                    nuw = normalize_text(uw)
+                    st.session_state[f"chk_word_{nuw}"] = nuw in suggested_theme_map
+        with col_btn2:
+            if st.button("Tüm seçimleri temizle"):
+                for uw in unique_words:
+                    nuw = normalize_text(uw)
+                    st.session_state[f"chk_word_{nuw}"] = False
+
+        selected_words: list[str] = []
+        n_cols = 4
+        cols = st.columns(n_cols)
+        for idx, uw in enumerate(unique_words):
+            nuw = normalize_text(uw)
+            is_suggested = nuw in suggested_theme_map
+            chk_key = f"chk_word_{nuw}"
+            if chk_key not in st.session_state:
+                st.session_state[chk_key] = is_suggested
+
+            label_text = f"**{uw}** ({suggested_theme_map[nuw]})" if is_suggested else uw
+            with cols[idx % n_cols]:
+                checked = st.checkbox(label_text, key=chk_key)
+                if checked:
+                    selected_words.append(uw)
+
+        if not selected_words:
+            st.warning("Analiz için yukarıdaki kutucuklardan en az bir kelime işaretleyin.")
+        else:
+            degree_lookup = {n: idx + 1 for idx, n in enumerate(ordered_scale)}
+            midi_pairs = sorted((note_to_midi_approx(n), degree_lookup[n]) for n in ordered_scale)
+
+            def map_note_to_degree(n_str: str) -> int:
+                ck = canonical_note_key(n_str)
+                if ck in degree_lookup:
+                    return degree_lookup[ck]
+                approx = note_to_midi_approx(ck)
+                return min(midi_pairs, key=lambda pair: abs(pair[0] - approx))[1]
+
+            df_aligned = align_selected_words_to_xml(df_notes_xml, selected_words, suggested_theme_map)
+
+            if df_aligned.empty:
+                st.warning(
+                    "İşaretlediğiniz kelimeler MusicXML içindeki hece akışıyla eşleşmedi. "
+                    "MusicXML dosyasındaki sözlerin yapıştırdığınız metinle aynı yazıma sahip olduğundan emin olun."
+                )
             else:
-                yon = f"Dalgalı (↕ net {net_shift:+.1f} derece)"
+                df_aligned["sayi_derecesi"] = df_aligned["note"].apply(map_note_to_degree)
+                df_aligned["standart_konum_0_1"] = (df_aligned["sayi_derecesi"] - 1) / deg_span
+                df_aligned["standart_konum_pct"] = df_aligned["standart_konum_0_1"] * 100.0
 
-            occ_records.append({
-                "Geçiş (#)": int(occ),
-                "Tematik Sözcük": w_raw,
-                "Tema": tema,
-                "Ort. Sayısal Değer (1..N)": round(w_avg_deg, 2),
-                "Ort. Konum (%)": round(w_avg_pct, 1),
-                "İlk Derece": int(first_deg),
-                "Son Derece": int(last_deg),
-                "Ses Hareket Yönü": yon,
-                "Toplam Süre": round(float(tot_dur), 2),
-                "Nota Dizisi": " → ".join(grp["note"].tolist()),
-            })
+                # Seçili kelimelerin bütünü üzerinden genel sayısal özet
+                all_tot_dur = df_aligned["duration"].sum()
+                overall_avg_deg = float((df_aligned["sayi_derecesi"] * df_aligned["duration"]).sum() / max(all_tot_dur, 1e-6))
+                overall_avg_pct = float((df_aligned["standart_konum_pct"] * df_aligned["duration"]).sum() / max(all_tot_dur, 1e-6))
 
-        occ_summary_df = pd.DataFrame(occ_records).sort_values(["Geçiş (#)", "Tematik Sözcük"])
+                m1, m2, m3 = st.columns(3)
+                m1.metric("İşaretli Kelime / Geçiş Sayısı", f"{df_aligned['word'].nunique()} kelime · {df_aligned[['word', 'occurrence']].drop_duplicates().shape[0]} geçiş")
+                m2.metric("Seçili Kelimeler Genel Ort. Derece (1..N)", f"{overall_avg_deg:.2f}")
+                m3.metric("Seçili Kelimeler Genel Ort. Konum (%)", f"%{overall_avg_pct:.1f}")
 
-        word_summary_df = (
-            occ_summary_df.groupby(["Tematik Sözcük", "Tema"], as_index=False)
-            .agg(
-                Ort_Sayisal_Deger=("Ort. Sayısal Değer (1..N)", "mean"),
-                Ort_Konum_Pct=("Ort. Konum (%)", "mean"),
-                Gecis_Sayisi=("Geçiş (#)", "nunique"),
-                Baskin_Hareket=("Ses Hareket Yönü", lambda s: s.mode().iloc[0] if not s.mode().empty else s.iloc[0]),
-            )
-            .round({"Ort_Sayisal_Deger": 2, "Ort_Konum_Pct": 1})
-        )
+                occ_records = []
+                for (nw, w_raw, occ, tema), grp in df_aligned.groupby(
+                    ["norm_word", "word", "occurrence", "Tema"], as_index=False
+                ):
+                    grp = grp.sort_values("event_idx")
+                    tot_dur = grp["duration"].sum()
+                    w_avg_deg = float((grp["sayi_derecesi"] * grp["duration"]).sum() / max(tot_dur, 1e-6))
+                    w_avg_pct = float((grp["standart_konum_pct"] * grp["duration"]).sum() / max(tot_dur, 1e-6))
 
-        st.markdown("### Tematik Kelime Ortalama Sayısal Değerleri (Pest → Tiz)")
-        st.dataframe(word_summary_df, use_container_width=True, hide_index=True)
+                    first_deg = float(grp.iloc[0]["sayi_derecesi"])
+                    last_deg = float(grp.iloc[-1]["sayi_derecesi"])
+                    net_shift = last_deg - first_deg
 
-        st.markdown("### Geçiş Bazında Ortalama Sayısal Değer ve Ses Hareket Yönü")
-        st.dataframe(occ_summary_df, use_container_width=True, hide_index=True)
+                    diffs = grp["sayi_derecesi"].diff().dropna()
+                    up_steps = int((diffs > 0).sum())
+                    down_steps = int((diffs < 0).sum())
 
-        # ------------------------------------------------------------
-        # ADIM 4: Tematik Kelimelerin Ses Hareket Grafiği (Tize mi, Pese mi?)
-        # ------------------------------------------------------------
-        st.header("4. Tematik Kelimelerin Ses Hareket Grafiği")
+                    if abs(net_shift) < 0.25 and up_steps == 0 and down_steps == 0:
+                        yon = "Durağan (↔)"
+                    elif net_shift > 0.25 and up_steps >= down_steps:
+                        yon = f"Tize doğru (↑ +{net_shift:.1f} derece)"
+                    elif net_shift < -0.25 and down_steps >= up_steps:
+                        yon = f"Pese doğru (↓ {net_shift:.1f} derece)"
+                    else:
+                        yon = f"Dalgalı (↕ net {net_shift:+.1f} derece)"
 
-        thematic_word_options = sorted(df_thematic["word"].unique().tolist())
-        selected_t_words = st.multiselect(
-            "Ses grafiğini incelemek istediğiniz tematik kelimeleri seçin",
-            options=thematic_word_options,
-            default=thematic_word_options,
-        )
+                    occ_records.append({
+                        "Geçiş (#)": int(occ),
+                        "Seçili Kelime": w_raw,
+                        "Kategori / Tema": tema,
+                        "Ort. Sayısal Değer (1..N)": round(w_avg_deg, 2),
+                        "Ort. Konum (%)": round(w_avg_pct, 1),
+                        "İlk Derece": int(first_deg),
+                        "Son Derece": int(last_deg),
+                        "Ses Hareket Yönü": yon,
+                        "Toplam Süre": round(float(tot_dur), 2),
+                        "Heceler": " - ".join(grp["raw_syllable"].tolist()),
+                        "Nota Dizisi": " → ".join(grp["note"].tolist()),
+                    })
 
-        if selected_t_words:
-            for tw in selected_t_words:
-                sub = df_thematic[df_thematic["word"] == tw].sort_values("event_idx").copy()
-                sub["Adım / Hece"] = [
-                    f"{i+1}. {r['syllable']} ({r['note']})"
-                    for i, (_, r) in enumerate(sub.iterrows())
-                ]
-                avg_val = occ_summary_df[occ_summary_df["Tematik Sözcük"] == tw]["Ort. Sayısal Değer (1..N)"].mean()
-                dir_label = occ_summary_df[occ_summary_df["Tematik Sözcük"] == tw]["Ses Hareket Yönü"].iloc[0]
+                occ_summary_df = pd.DataFrame(occ_records).sort_values(["Seçili Kelime", "Geçiş (#)"])
 
-                st.subheader(f"🎵 '{tw}' — Ortalama Değer: {avg_val:.2f} | {dir_label}")
-                chart_df = sub.set_index("Adım / Hece")[["sayi_derecesi"]]
-                chart_df = chart_df.rename(columns={"sayi_derecesi": "Sayısal Derece (Pest → Tiz)"})
-                st.line_chart(chart_df, height=220)
-
-                st.dataframe(
-                    sub[["measure", "occurrence", "syllable", "note", "sayi_derecesi", "standart_konum_pct", "duration"]],
-                    use_container_width=True,
-                    hide_index=True,
+                word_summary_df = (
+                    occ_summary_df.groupby(["Seçili Kelime", "Kategori / Tema"], as_index=False)
+                    .agg(
+                        Ort_Sayisal_Deger=("Ort. Sayısal Değer (1..N)", "mean"),
+                        Ort_Konum_Pct=("Ort. Konum (%)", "mean"),
+                        Gecis_Sayisi=("Geçiş (#)", "nunique"),
+                        Toplam_Sure=("Toplam Süre", "sum"),
+                        Baskin_Hareket=("Ses Hareket Yönü", lambda s: s.mode().iloc[0] if not s.mode().empty else s.iloc[0]),
+                    )
+                    .round({"Ort_Sayisal_Deger": 2, "Ort_Konum_Pct": 1, "Toplam_Sure": 2})
                 )
 
-        st.download_button(
-            "Tematik kelime sayısal değer ve hareket tablosunu indir (CSV)",
-            data=occ_summary_df.to_csv(index=False).encode("utf-8-sig"),
-            file_name="turkuanaliz_tematik_ses_hareketi.csv",
-            mime="text/csv",
-        )
+                st.markdown("### Seçili Kelimelerin Ortalama Sayısal Değerleri (Pest → Tiz)")
+                st.dataframe(word_summary_df, use_container_width=True, hide_index=True)
+
+                st.markdown("### Geçiş Bazında Sayısal Değer, Hece ve Ses Hareket Yönü")
+                st.dataframe(occ_summary_df, use_container_width=True, hide_index=True)
+
+                # ------------------------------------------------------------
+                # ADIM 4: Seçili Kelimelerin Ses Hareket Grafiği
+                # ------------------------------------------------------------
+                st.header("4. Seçili Kelimelerin Ses Hareket Grafiği")
+
+                for tw in selected_words:
+                    sub = df_aligned[df_aligned["word"] == tw].sort_values("event_idx").copy()
+                    if sub.empty:
+                        continue
+                    sub["Adım / Hece"] = [
+                        f"{i+1}. {r['raw_syllable']} ({r['note']})"
+                        for i, (_, r) in enumerate(sub.iterrows())
+                    ]
+                    avg_val = occ_summary_df[occ_summary_df["Seçili Kelime"] == tw]["Ort. Sayısal Değer (1..N)"].mean()
+                    dir_label = occ_summary_df[occ_summary_df["Seçili Kelime"] == tw]["Ses Hareket Yönü"].iloc[0]
+
+                    st.subheader(f"🎵 '{tw}' — Ortalama Değer: {avg_val:.2f} | {dir_label}")
+                    chart_df = sub.set_index("Adım / Hece")[["sayi_derecesi"]]
+                    chart_df = chart_df.rename(columns={"sayi_derecesi": "Sayısal Derece (Pest → Tiz)"})
+                    st.line_chart(chart_df, height=220)
+
+                    st.dataframe(
+                        sub[["measure", "occurrence", "raw_syllable", "note", "sayi_derecesi", "standart_konum_pct", "duration"]],
+                        use_container_width=True,
+                        hide_index=True,
+                    )
+
+                st.download_button(
+                    "Seçili kelimelerin sayısal değer ve hareket tablosunu indir (CSV)",
+                    data=occ_summary_df.to_csv(index=False).encode("utf-8-sig"),
+                    file_name="turkuanaliz_secili_kelime_analizi.csv",
+                    mime="text/csv",
+                )
 else:
     st.info("Başlamak için yukarıdan bir **MusicXML (.musicxml / .xml)** veya **MXL (.mxl)** dosyası yükleyin.")

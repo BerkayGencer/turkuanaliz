@@ -374,4 +374,28 @@ def sample_melody() -> List[NoteEvent]:
     """Örnek ezgi (La4 / 69 kararlı, inici-çıkıcı hareketli)."""
     raw = [
         (76, "Mi5", 0.0, 1.0, 1.5),
-        (74, "Re5", 1.0,
+        (74, "Re5", 1.0, 1.0, 1.0),
+        (72, "Do5", 2.0, 1.0, 1.2),
+        (71, "Si4", 3.0, 1.0, 1.0),
+        (76, "Mi5", 4.0, 1.5, 1.5),
+        (77, "Fa5", 5.5, 0.5, 1.0),
+        (76, "Mi5", 6.0, 1.0, 1.3),
+        (74, "Re5", 7.0, 1.0, 1.0),
+        (72, "Do5", 8.0, 1.0, 1.2),
+        (71, "Si4", 9.0, 1.0, 1.0),
+        (69, "La4", 10.0, 2.0, 1.6),
+    ]
+    return [NoteEvent(m, name, onset, dur, beat) for m, name, onset, dur, beat in raw]
+
+
+if __name__ == "__main__":
+    melody = sample_melody()
+    ranking = evaluate_makam_candidates(melody, declared_makam="Beyati")
+    for row in ranking:
+        b = row["bilesenler"]
+        print(
+            f"{row['makam']:10s} | Puan: {row['puan']:5.1f} | "
+            f"Durak: {b['durak_30']:4.1f} | Güçlü: {b['guclu_asma_25']:4.1f} | "
+            f"Seyir: {b['seyir_20']:4.1f} ({row['tespit_edilen_seyir']}/{row['beklenen_seyir']}) | "
+            f"Perde: {b['perde_15']:4.1f} | Aralık: {b['aralik_koma_10']:4.1f}"
+        )

@@ -160,7 +160,7 @@ def build_default_theme_lexicon() -> Dict[str, ThemeRule]:
 
 def normalize_tr_word(token: str) -> str:
     w = token.strip().lower()
-    w = re.sub(r"[^a-zçğıöşüâîû0-9'-]", "", w)
+    w = re.sub(r"[^a-zçğıöşüâîû0-9-]", "", w)
     return w
 
 
@@ -193,7 +193,7 @@ def classify_lyrics_themes(
     token_records: List[Dict] = []
 
     for line_idx, line in enumerate(lines, start=1):
-        raw_tokens = re.findall(r"[A-Za-zçğıöşüÇĞİÖŞÜâîûÂÎÛ']+", line)
+        raw_tokens = re.findall(r"[A-Za-zçğıöşüÇĞİÖŞÜâîûÂÎÛ]+", line)
         for tok in raw_tokens:
             norm = normalize_tr_word(tok)
             if len(norm) < 2:
@@ -610,4 +610,126 @@ def evaluate_makam_candidates(
                 "Tahmini Durak": f"{midi_to_tr_name(tonic_midi)} (MIDI {round(tonic_midi, 1)})",
                 "Tespit Edilen Seyir": detected_seyir,
                 "Beklenen Seyir": profile.seyir_type,
-                "Durak (%30)": round(s_durak * 100,
+                "Durak (%30)": round(s_durak * 100, 1),
+                "Güçlü/Asma (%25)": round(s_guclu * 100, 1),
+                "Seyir (%20)": round(s_seyir * 100, 1),
+                "Perde (%15)": round(s_perde * 100, 1),
+                "Aralık (%10)": round(s_aralik * 100, 1),
+                "Ceza": round(penalty * 100, 1),
+                "Uyarı": mismatch_warning or "-",
+            }
+        )
+
+    results.sort(key=lambda x: x["Uyum Puanı"], reverse=True)
+    return results
+
+
+st.title("🎵 TürküAnaliz — Makam, Seyir ve Tematik Analiz")
+st.caption("MusicXML makam/seyir puanlaması ve Türkçe kök/gövde uyumlu tematik sözlük analizi.")
+
+catalog = build_makam_catalog()
+if "theme_lexicon" not in st.session_state:
+    st.session_state.theme_lexicon = build_default_theme_lexicon()
+
+with st.sidebar:
+    st.header("Müzik ve Makam Ayarları")
+    uploaded_file = st.file_uploader("MusicXML (.xml / .musicxml) Yükle", type=["xml", "musicxml"])
+    declared_makam = st.selectbox(
+        "Dosya / Repertuvar Makamı (Opsiyonel)",
+        ["Belirtilmedi"] + list(catalog.keys()),
+    )
+    selected_makam = st.selectbox("Detaylı İncelenecek Makam", list(catalog.keys()))
+
+    st.divider()
+    st.header("Tematik Sözlük Düzenleyici")
+    edit_theme = st.selectbox("Düzenlenecek Tema", list(st.session_state.theme_lexicon.keys()))
+    current_stems_str = ", ".join(st.session_state.theme_lexicon[edit_theme].stems)
+    new_stems_str = st.text_area(
+        "Kök / Gövde Sözcükler (virgülle ayırın)",
+        value=current_stems_str,
+        height=110,
+    )
+    if st.button("Sözlük Temasını Güncelle", use_container_width=True):
+        parsed_stems = [s.strip() for s in new_stems_str.split(",") if s.strip()]
+        st.session_state.theme_lexicon[edit_theme].stems = parsed_stems
+        st.success(f"{edit_theme} teması güncellendi.")
+
+try:
+    source_label = "Yerleşik Örnek Ezgi (La4 Kararlı / İnci-Çıkıcı)"
+    if uploaded_file is not None:
+        notes, xml_title = parse_musicxml_bytes(uploaded_file.getvalue())
+        source_label = f"Yüklenen Dosya: {uploaded_file.name}" + (f" — {xml_title}" if xml_title else "")
+    else:
+        notes = sample_melody()
+
+    enriched = enrich_notes(notes)
+    ranking = evaluate_makam_candidates(notes, catalog=catalog, declared_makam=declared_makam)
+    top_result = ranking[0]
+
+    st.info(f"**Aktif Kaynak:** {source_label} | **Toplam Nota:** {len(enriched)}")
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("En Yüksek Aday Makam", top_result["Makam"], f"{top_result['Uyum Puanı']} / 100")
+    c2.metric("İlk Nota / Son Nota", f"{enriched[0].pitch_name} → {enriched[-1].pitch_name}")
+    c3.metric("Tahmini Durak", top_result["Tahmini Durak"])
+    c4.metric("Tespit Edilen Seyir", top_result["Tespit Edilen Seyir"])
+
+    for row in ranking[:2]:
+        if row["Uyarı"] != "-":
+            st.warning(row["Uyarı"])
+
+    st.divider()
+
+    tab_makam, tab_tema = st.tabs(["🎼 Makam ve Seyir Analizi", "📝 Tematik Sözcük Sınıflandırma"])
+
+    with tab_makam:
+        st.subheader("Makam Uyum Sıralaması")
+        st.dataframe(ranking, use_container_width=True, hide_index=True)
+
+        prof = catalog[selected_makam]
+        st.subheader(f"Kuramsal Profil: {prof.name}")
+        st.write(f"**Varsayılan Durak:** {prof.default_tonic_name} | **Beklenen Seyir:** `{prof.seyir_type}`")
+        st.write(f"**Alterasyon / İpucu:** {prof.alteration_hint}")
+        st.write(f"**Not:** {prof.notes}")
+
+        with st.expander("Ayrıştırılan Nota Olaylarını Görüntüle"):
+            note_rows = [
+                {
+                    "Sıra": idx + 1,
+                    "Nota": n.pitch_name,
+                    "MIDI": n.pitch_midi,
+                    "Başlangıç": n.onset,
+                    "Süre": n.duration,
+                    "Vuruş Ağırlığı": n.beat_strength,
+                    "Öncekinden Aralık": n.interval_from_prev if n.interval_from_prev is not None else "-",
+                }
+                for idx, n in enumerate(enriched)
+            ]
+            st.dataframe(note_rows, use_container_width=True, hide_index=True)
+
+    with tab_tema:
+        st.subheader("Türkü Metni ve Tematik Sözlük Analizi")
+        lyrics_input = st.text_area(
+            "Analiz Edilecek Türkü Metni",
+            value=sample_lyrics(),
+            height=150,
+        )
+
+        theme_summary, token_table, amb_warnings = classify_lyrics_themes(
+            lyrics_input,
+            st.session_state.theme_lexicon,
+        )
+
+        if amb_warnings:
+            for warn in amb_warnings:
+                st.caption(f"⚠️ {warn}")
+
+        st.markdown("**Tema Dağılım Özeti**")
+        st.dataframe(theme_summary, use_container_width=True, hide_index=True)
+
+        with st.expander("Sözcük Bazlı Sınıflandırma Detayı (Otomatik Tema Dahil)"):
+            st.dataframe(token_table, use_container_width=True, hide_index=True)
+
+except Exception as exc:
+    st.error("Analiz sırasında bir hata oluştu:")
+    st.exception(exc)

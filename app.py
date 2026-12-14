@@ -28,12 +28,6 @@ class NoteEvent:
 
 @dataclass
 class TetrachordPentachordDef:
-    """
-    Kuramsal dörtlü veya beşli kalıp tanımı.
-    midi_steps: Ardışık yarım ton aralıkları (12-ton MIDI eşdeğeri).
-    tr_interval_hint: Türk müziği kuramındaki aralık/koma karakteri notu.
-    """
-
     name: str
     category: str  # "Dörtlü" veya "Beşli"
     midi_steps: List[int]
@@ -55,11 +49,23 @@ class MakamProfile:
 
 
 @dataclass
-class ThemeRule:
-    theme_name: str
-    stems: List[str]
-    ambiguity_notes: Dict[str, str] = field(default_factory=dict)
+class ThemeCodingRule:
+    """Nitel içerik analizi kodlama kitabı (codebook) kuralı."""
 
+    theme_name: str
+    definition: str
+    inclusion_criteria: str
+    exclusion_criteria: str
+    stems: List[str]
+    mazmun_notes: Dict[str, str] = field(default_factory=dict)
+
+
+STOP_WORDS_TR = {
+    "bir", "ve", "ile", "icin", "için", "ama", "fakat", "ancak", "gibi", "kadar",
+    "de", "da", "ki", "bu", "su", "şu", "o", "ne", "ya", "hem", "ise", "diye",
+    "mi", "mı", "mu", "mü", "beni", "seni", "onu", "bizi", "sizi", "onları",
+    "ben", "sen", "biz", "siz", "onlar", "olan", "olarak",
+}
 
 NOTE_NAMES_TR = ["Do", "Do#", "Re", "Re#", "Mi", "Fa", "Fa#", "Sol", "Sol#", "La", "La#", "Si"]
 STEP_TO_SEMITONE = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
@@ -73,9 +79,7 @@ def midi_to_tr_name(midi_val: float) -> str:
 
 
 def build_dortlu_besli_library() -> Dict[str, TetrachordPentachordDef]:
-    """Makamlarda kullanılan başlıca dörtlü ve beşli kalıplar."""
     return {
-        # --- DÖRTLÜLER (Genelde 5 yarım ton genişlik) ---
         "Çargâh Dörtlüsü": TetrachordPentachordDef(
             name="Çargâh Dörtlüsü",
             category="Dörtlü",
@@ -98,7 +102,7 @@ def build_dortlu_besli_library() -> Dict[str, TetrachordPentachordDef]:
             midi_steps=[1, 2, 2],
             span_semitones=5,
             tr_interval_hint="Bakiye (4) + Tam (9) + Tam (9) -> 5 yarım ton",
-            description="Kürdî ve Hüzzam/Saba alt yapılarında görülen dörtlü kalıp.",
+            description="Kürdî ve ilgili geçkilerde görülen dörtlü kalıp.",
         ),
         "Rast Dörtlüsü": TetrachordPentachordDef(
             name="Rast Dörtlüsü",
@@ -132,15 +136,6 @@ def build_dortlu_besli_library() -> Dict[str, TetrachordPentachordDef]:
             tr_interval_hint="Küçük Mücenneb (5) + Artık İkili (12-13) + Bakiye (4) -> 5 yarım ton",
             description="Zengûle ve Segâh/Maye geçkilerinde görülen artık ikilili dörtlü.",
         ),
-        "Nikriz Dörtlüsü": TetrachordPentachordDef(
-            name="Nikriz Dörtlüsü",
-            category="Dörtlü",
-            midi_steps=[2, 3, 0] if False else [2, 2, 1],
-            span_semitones=5,
-            tr_interval_hint="Tam (9) + Artık İkili (12) + Bakiye (4) -> Nikriz kalıp karakteri",
-            description="Nikriz makamında dörtlü üst yapısı.",
-        ),
-        # --- BEŞLİLER (Genelde 7 yarım ton genişlik) ---
         "Çargâh Beşlisi": TetrachordPentachordDef(
             name="Çargâh Beşlisi",
             category="Beşli",
@@ -278,46 +273,65 @@ def build_makam_catalog() -> Dict[str, MakamProfile]:
     }
 
 
-def build_default_theme_lexicon() -> Dict[str, ThemeRule]:
+def build_academic_codebook() -> Dict[str, ThemeCodingRule]:
+    """Akademik nitel içerik analizi kodlama kitabı (codebook)."""
     return {
-        "Sevgi / Aşk": ThemeRule(
+        "Sevgi / Aşk": ThemeCodingRule(
             theme_name="Sevgi / Aşk",
-            stems=["sev", "yar", "yâr", "aşk", "gönül", "gül", "bülbül", "can", "özle", "hasret", "viran", "deli"],
-            ambiguity_notes={
-                "gül": "Gül sözcüğü sevgi/aşk imgesi, bitki adı veya fiil olarak bağlama göre anlam değiştirebilir."
+            definition="Duygusal bağlılık, muhabbet, sevgiliye yönelim, özlem ve aşkın yarattığı içsel yoğunluğu ifade eden sözcük ve mazmunlar.",
+            inclusion_criteria="Sevgiliyi imleyen sözcükler (yâr, can, sevda), duygusal bağlılık kökleri ve aşk mazmunu taşıyan imgeler (dize bağlamıyla doğrulanmak koşuluyla).",
+            exclusion_criteria="Düz/somut botanik gönderim taşıyan 'gül' (ör. fidan dikmek) veya kip/eylem çekimiyle bağlam dışı kalan kullanımlar.",
+            stems=["sev", "yar", "yâr", "aşk", "sevda", "gönül", "gül", "bülbül", "can", "özle", "viran", "deli"],
+            mazmun_notes={
+                "gül": "Halk şiirinde sevgili/aşk mazmunu olabileceği gibi gerçek çiçek veya 'gülmek' fiili de olabilir; dize bağlamı kontrol edilmelidir.",
+                "bülbül": "Çoğunlukla âşık/özlem mazmunuyla birlikte anılır; bağlama göre değerlendirilmelidir.",
             },
         ),
-        "Ayrılık / Gurbet": ThemeRule(
+        "Ayrılık / Gurbet": ThemeCodingRule(
             theme_name="Ayrılık / Gurbet",
-            stems=["gurbet", "ayrıl", "yol", "uzak", "sıla", "hasret", "göç", "turna", "el", "kader", "felek"],
-            ambiguity_notes={
-                "el": "Gurbet el anlamındaki el ile yabancı veya organ anlamı bağlama göre ayrışır."
+            definition="Sıladan/yuvadan uzaklaşma, gurbete düşme, yol/mesafe, ayrılık acısı ve kavuşma beklentisini gösteren anlamsal alan.",
+            inclusion_criteria="Gurbet, sıla, ayrılık, göç, yol/uzaklık ve gurbet el/turna gibi ayrılık-özlem çağrışımlı sözcükler.",
+            exclusion_criteria="Yön/yer belirtmeksizin kullanılan salt bağlaç/edatlar veya tamamen farklı anlamdaki homonim sözcükler.",
+            stems=["gurbet", "ayrıl", "sıla", "hasret", "göç", "turna", "yol", "uzak", "felek", "kader"],
+            mazmun_notes={
+                "turna": "Türkü geleneğinde sılaya/yâre haber ulaştıran motif olarak ayrılık/gurbet bağlamında sık geçer.",
+                "yol": "Hem fiziksel yolculuk/gurbet yolu hem de mecazi yaşam/kavuşma yolu anlamı taşıyabilir.",
             },
         ),
-        "Doğa / Mekân": ThemeRule(
+        "Doğa / Mekân": ThemeCodingRule(
             theme_name="Doğa / Mekân",
+            definition="Fiziksel coğrafya, tabiat unsurları ve yaşanılan/seyredilen somut veya imgelenmiş mekânları temsil eden anlamsal alan.",
+            inclusion_criteria="Dağ, bağ, bahçe, su, ırmak, çay, ova, yayla, taş, kar, rüzgâr/yel, orman, kuş gibi doğa ve mekân sözcükleri.",
+            exclusion_criteria="'Bağ' sözcüğünün bağlamak fiili veya bağlama çalgısı olarak geçtiği durumlar (bağlama göre ayrıştırılmalıdır).",
             stems=["dağ", "bağ", "bahçe", "su", "ırmak", "çay", "ova", "yayla", "taş", "kar", "rüzgar", "yel", "orman", "kuş"],
-            ambiguity_notes={
-                "bağ": "Bağ/bahçe anlamı ile bağlama çalgısı veya bağlamak fiili karışabilir."
+            mazmun_notes={
+                "bağ": "Üzüm bağı/mekân anlamı ile 'bağlamak' fiili veya 'bağlama' çalgısı dize bağlamında ayırt edilmelidir.",
+                "dağ": "Somut coğrafi yükselti veya aşk/hasret engelini simgeleyen imge olarak değerlendirilebilir.",
             },
         ),
-        "İnanç / Sabır": ThemeRule(
+        "İnanç / Sabır": ThemeCodingRule(
             theme_name="İnanç / Sabır",
-            stems=["hak", "allah", "pir", "kul", "sabır", "sabret", "dua", "kader", "nasip", "zulüm", "zülüm", "ah", "yan"],
-            ambiguity_notes={
-                "zulüm": "Zulüm/zülüm imlası ve cümle bağlamı birlikte değerlendirilmelidir.",
-                "yan": "İç yanması/hasret anlamı ile taraf/kenar anlamı ayrıştırılmalıdır.",
+            definition="Maneviyat, tevekkül, sabır, yakarış, kader/nasip inancı ve tasavvufi/ahlaki teslimiyetle ilişkili ifadeler.",
+            inclusion_criteria="Hak, Allah, pir, kul, sabır/sabret, dua, nasip, kader, ah ve iç yanması/imtihan anlamındaki sözcükler.",
+            exclusion_criteria="Dize bağlamında manevi/sabır anlamı taşımayan gündelik veya eşsesli kullanımlar.",
+            stems=["hak", "allah", "pir", "kul", "sabır", "sabret", "dua", "nasip", "kader", "ah", "yan"],
+            mazmun_notes={
+                "hak": "İlâhî adalet/tanrısal isim veya gerçek/pay anlamı dize bağlamına göre belirlenmelidir.",
+                "yan": "Hasret/aşk ateşiyle 'yanmak' ile mekânsal 'yan/taraf' anlamı ayrıştırılmalıdır.",
             },
         ),
-        "Coğrafi Öge": ThemeRule(
+        "Coğrafi Öge": ThemeCodingRule(
             theme_name="Coğrafi Öge",
+            definition="Yöresel adlar, il/ilçe/köy/semt toponimleri ve yerleşim/bölge bildiren coğrafi göstergeler.",
+            inclusion_criteria="Gesi, Çankırı, Amasya, Ordu, Harput, Kırşehir, Kastamonu vb. yer adları ile köy, şehir, kent, yayla/kıyı gibi yer bildiren ögeler.",
+            exclusion_criteria="Yer adı olmayan kişi adları veya benzer yazımlı genel sözcükler.",
             stems=[
                 "gesi", "çankırı", "amasya", "ordu", "harput", "kırşehir", "kastamonu", "ankara", "konya",
                 "sivas", "erzurum", "trabzon", "giresun", "rize", "diyarbakır", "urfa", "antep", "adana",
-                "izmir", "istanbul", "bursa", "edirne", "köy", "şehir", "kent", "bozkır", "kıyı", "sahil", "vadi", "tepe",
+                "izmir", "istanbul", "bursa", "edirne", "köy", "şehir", "kent", "vadi", "tepe",
             ],
-            ambiguity_notes={
-                "gesi": "Yöresel yer adı (Gesi) bağlamına göre Coğrafi Öge olarak değerlendirilmelidir."
+            mazmun_notes={
+                "gesi": "Kayseri Gesi gibi yöresel yer adı bağlamında Coğrafi Öge olarak kodlanır.",
             },
         ),
     }
@@ -347,37 +361,58 @@ def stem_variants(stem: str) -> List[str]:
     return list(variants)
 
 
-def suggest_themes_for_word(word: str, lexicon: Dict[str, ThemeRule]) -> Tuple[List[str], List[str]]:
+def classify_word_academically(
+    word: str,
+    codebook: Dict[str, ThemeCodingRule],
+) -> Tuple[str, str, List[str]]:
+    """
+    Akademik sınıflama sonucu döndürür:
+    (Önerilen Tema, Gerekçe/Kural Özeti, Mazmun/Bağlam Notları)
+    """
     norm = normalize_tr_word(word)
-    matched: List[str] = []
-    amb_notes: List[str] = []
     if len(norm) < 2:
-        return ["Eşleşme Yok"], amb_notes
+        return "Tema Dışı (Kısa/İşlevsel)", "Kural: <2 karakter (tema dışı)", []
 
-    for theme_name, rule in lexicon.items():
+    if norm in STOP_WORDS_TR:
+        return "Tema Dışı (Kısa/İşlevsel)", "Kural: İşlevsel sözcük/edat/bağlaç filtresi", []
+
+    matched_themes: List[str] = []
+    matched_stems: List[str] = []
+    notes: List[str] = []
+
+    for theme_name, rule in codebook.items():
         for stem in rule.stems:
             for var in stem_variants(stem):
                 if norm == var or norm.startswith(var):
-                    if theme_name not in matched:
-                        matched.append(theme_name)
-                    if stem in rule.ambiguity_notes and rule.ambiguity_notes[stem] not in amb_notes:
-                        amb_notes.append(rule.ambiguity_notes[stem])
+                    if theme_name not in matched_themes:
+                        matched_themes.append(theme_name)
+                    if stem not in matched_stems:
+                        matched_stems.append(stem)
+                    if stem in rule.mazmun_notes and rule.mazmun_notes[stem] not in notes:
+                        notes.append(rule.mazmun_notes[stem])
                     break
 
-    if not matched:
-        return ["Eşleşme Yok"], amb_notes
-    return matched, amb_notes
+    if not matched_themes:
+        return "Kodlanmamış (Aday Sözcük)", "Kodlama kitabında kök eşleşmesi yok; araştırmacı kararı gerekir.", []
+
+    primary_theme = matched_themes[0]
+    reason = f"Kök eşleşmesi: {', '.join(matched_stems)} -> {primary_theme}"
+    if len(matched_themes) > 1:
+        reason += f" (Çoklu tema adaylığı: {', '.join(matched_themes)})"
+    return primary_theme, reason, notes
 
 
-def extract_words_from_lyrics(lyrics_text: str) -> List[Tuple[int, int, str]]:
-    items: List[Tuple[int, int, str]] = []
+def extract_words_with_context(lyrics_text: str) -> List[Tuple[int, int, str, str]]:
+    """Döndürür: (sıra, satır_no, kelime, dize_metni)"""
+    items: List[Tuple[int, int, str, str]] = []
     pos = 0
     for line_idx, line in enumerate(lyrics_text.splitlines(), start=1):
+        clean_line = line.strip()
         for tok in re.findall(r"[A-Za-zçğıöşüÇĞİÖŞÜâîûÂÎÛ-]+", line):
             clean = tok.strip("-")
             if len(normalize_tr_word(clean)) >= 2:
                 pos += 1
-                items.append((pos, line_idx, clean))
+                items.append((pos, line_idx, clean, clean_line))
     return items
 
 
@@ -387,10 +422,6 @@ def detect_dortlu_besli(
     full_library: Dict[str, TetrachordPentachordDef],
     search_all_library: bool = False,
 ) -> Tuple[str, str, int, str]:
-    """
-    Kelime penceresindeki notaların aralık ve ses genişliğine göre
-    seçilen makamın dörtlü/beşli kalıplarını (ve istenirse tüm kütüphaneyi) sınar.
-    """
     if not window_notes:
         return "Tespit Edilemedi", "-", 0, "Pencerede nota bulunamadı."
 
@@ -433,7 +464,7 @@ def detect_dortlu_besli(
             best_score = score
             best_pat = pat
             best_note = (
-                f"Genişlik: {span} yarım ton (hedef {pat.span_semitones}) | "
+                f"Genişlik: {span} y.t. (hedef {pat.span_semitones}) | "
                 f"Adımlar: {seq_steps or ['-']} | {pat.tr_interval_hint}"
             )
 
@@ -444,7 +475,7 @@ def detect_dortlu_besli(
             f"Dar Aralık ({span} y.t.)",
             "Kısa Aralık",
             score_pct,
-            "Dörtlü/beşli sınırına ulaşmayan dar aralık; pencere genişletilerek tekrar bakılabilir.",
+            "Dörtlü/beşli sınırına ulaşmayan dar aralık; pencere genişletilerek incelenebilir.",
         )
 
     if best_pat is None:
@@ -462,29 +493,35 @@ def build_word_contour_dataframe(
     notes: List[NoteEvent],
     makam_profile: MakamProfile,
     full_library: Dict[str, TetrachordPentachordDef],
-    lexicon: Dict[str, ThemeRule],
+    codebook: Dict[str, ThemeCodingRule],
     approved_map: Dict[str, str],
     window_mode: str = "Genişletilmiş Pencere (±1 Nota)",
     search_all_library: bool = False,
 ) -> Tuple[pd.DataFrame, List[str]]:
-    words = extract_words_from_lyrics(lyrics_text)
-    amb_warnings: List[str] = []
+    words = extract_words_with_context(lyrics_text)
+    mazmun_warnings: List[str] = []
     rows: List[Dict] = []
 
     has_note_lyrics = any(n.lyric.strip() for n in notes)
     total_words = max(1, len(words))
     total_notes = max(1, len(notes))
 
-    for idx, (word_order, line_no, word_str) in enumerate(words):
-        suggested_list, word_amb = suggest_themes_for_word(word_str, lexicon)
-        for w_note in word_amb:
-            msg = f"Satır {line_no} ({word_str}): {w_note}"
-            if msg not in amb_warnings:
-                amb_warnings.append(msg)
+    for idx, (word_order, line_no, word_str, line_ctx) in enumerate(words):
+        suggested_theme, rule_reason, word_notes = classify_word_academically(word_str, codebook)
+        for m_note in word_notes:
+            msg = f"Satır {line_no} ('{word_str}'): {m_note}"
+            if msg not in mazmun_warnings:
+                mazmun_warnings.append(msg)
 
         key = f"{word_order}:{normalize_tr_word(word_str)}"
-        default_theme = suggested_list[0]
-        approved_theme = approved_map.get(key, default_theme)
+        approved_theme = approved_map.get(key, suggested_theme)
+
+        if approved_theme == suggested_theme:
+            coding_mode = "Kural Önerisi Korundu"
+        elif suggested_theme.startswith("Tema Dışı"):
+            coding_mode = "İşlevsel Sözcük Manuel Kodlandı"
+        else:
+            coding_mode = "Araştırmacı Bağlamsal Düzeltmesi"
 
         if has_note_lyrics:
             matched_indices = [
@@ -514,9 +551,7 @@ def build_word_contour_dataframe(
 
         midis = [n.pitch_midi for n in window_notes]
         mean_midi = round(sum(midis) / len(midis), 2)
-        min_midi = round(min(midis), 2)
-        max_midi = round(max(midis), 2)
-        span_semitones = round(max_midi - min_midi, 2)
+        span_semitones = round(max(midis) - min(midis), 2)
         net_delta = round(midis[-1] - midis[0], 2)
 
         if net_delta > 0.75 and span_semitones >= 1.5:
@@ -540,8 +575,10 @@ def build_word_contour_dataframe(
                 "Sıra": word_order,
                 "Satır": line_no,
                 "Kelime": word_str,
-                "Sözlük Önerisi": ", ".join(suggested_list),
+                "Dize Bağlamı": line_ctx,
+                "Kodlama Kuralı": rule_reason,
                 "Onaylanan Tema": approved_theme,
+                "Doğrulama Durumu": coding_mode,
                 "Ezgisel Kontur": contour_label,
                 "Dörtlü / Beşli": pat_name,
                 "Tür": pat_cat,
@@ -555,8 +592,8 @@ def build_word_contour_dataframe(
         )
 
     if not rows:
-        return pd.DataFrame(), amb_warnings
-    return pd.DataFrame(rows), amb_warnings
+        return pd.DataFrame(), mazmun_warnings
+    return pd.DataFrame(rows), mazmun_warnings
 
 
 def parse_musicxml_bytes(xml_bytes: bytes) -> Tuple[List[NoteEvent], Optional[str]]:
@@ -703,29 +740,28 @@ def enrich_notes(notes: List[NoteEvent]) -> List[NoteEvent]:
     return enriched
 
 
-st.title("🎵 TürküAnaliz — Seçilen Makama Göre Tematik Kontur ve Dörtlü/Beşli Analizi")
-st.caption("Makam seçimi sizde: tematik kelimelerin ezgisel konturu yanında makamsal dörtlü ve beşli tespiti.")
+st.title("🎵 TürküAnaliz — Makam Dörtlü/Beşli ve Akademik Tematik Kontur Analizi")
+st.caption("Seçilen makama göre dörtlü/beşli tespiti ve nitel içerik analizi (codebook + bağlam + doğrulama) temelli tematik kontur.")
 
 full_library = build_dortlu_besli_library()
 catalog = build_makam_catalog()
 
-if "theme_lexicon" not in st.session_state:
-    st.session_state.theme_lexicon = build_default_theme_lexicon()
+if "academic_codebook" not in st.session_state:
+    st.session_state.academic_codebook = build_academic_codebook()
 if "approved_themes" not in st.session_state:
     st.session_state.approved_themes = {}
 if "lyrics_text" not in st.session_state:
     st.session_state.lyrics_text = sample_lyrics()
 
-theme_options = list(st.session_state.theme_lexicon.keys()) + ["Diğer", "Eşleşme Yok"]
+theme_options = (
+    list(st.session_state.academic_codebook.keys())
+    + ["Kodlanmamış (Aday Sözcük)", "Tema Dışı (Kısa/İşlevsel)", "Diğer"]
+)
 
 with st.sidebar:
-    st.header("1. Makam ve Nota Penceresi")
+    st.header("1. Makam ve Pencere Ayarları")
     uploaded_file = st.file_uploader("MusicXML (.xml / .musicxml) Yükle", type=["xml", "musicxml"])
-    selected_makam_name = st.selectbox(
-        "Makam Seçin",
-        options=list(catalog.keys()),
-        index=0,
-    )
+    selected_makam_name = st.selectbox("Makam Seçin", options=list(catalog.keys()), index=0)
     window_mode = st.selectbox(
         "Kelime Nota Penceresi",
         options=[
@@ -735,25 +771,23 @@ with st.sidebar:
         ],
         index=0,
     )
-    search_all_library = st.checkbox(
-        "Geçkiler için tüm dörtlü/beşli kütüphanesinde de ara",
-        value=False,
-    )
+    search_all_library = st.checkbox("Geçkiler için tüm dörtlü/beşli kütüphanesinde ara", value=False)
 
     st.divider()
-    st.header("2. Tematik Sözlük Düzenleyici")
-    edit_theme = st.selectbox("Düzenlenecek Tema", list(st.session_state.theme_lexicon.keys()))
-    current_stems_str = ", ".join(st.session_state.theme_lexicon[edit_theme].stems)
+    st.header("2. Kodlama Kitabı Kök Güncelleme")
+    edit_theme = st.selectbox("Tema Seçin", list(st.session_state.academic_codebook.keys()))
+    current_stems_str = ", ".join(st.session_state.academic_codebook[edit_theme].stems)
     new_stems_str = st.text_area(
-        "Kök / Gövde Sözcükler (virgülle ayırın)",
+        "Kök / Gövde Sözcükler",
         value=current_stems_str,
-        height=110,
+        height=100,
         key=f"stems_area_{edit_theme}",
     )
-    if st.button("Sözlük Temasını Güncelle", use_container_width=True):
-        parsed_stems = [s.strip() for s in new_stems_str.split(",") if s.strip()]
-        st.session_state.theme_lexicon[edit_theme].stems = parsed_stems
-        st.success(f"{edit_theme} teması güncellendi.")
+    if st.button("Tema Köklerini Güncelle", use_container_width=True):
+        st.session_state.academic_codebook[edit_theme].stems = [
+            s.strip() for s in new_stems_str.split(",") if s.strip()
+        ]
+        st.success(f"{edit_theme} kök listesi güncellendi.")
 
 try:
     source_label = "Yerleşik Örnek Ezgi"
@@ -771,103 +805,107 @@ try:
         f"({active_profile.default_tonic_name}) | **Toplam Nota:** {len(enriched)}"
     )
 
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Seçilen Makam", active_profile.name)
-    c2.metric("Referans Durak", active_profile.default_tonic_name)
-    c3.metric("Makam Dörtlü / Beşli Sayısı", str(len(active_profile.patterns)))
+    with st.expander("📚 Akademik Kodlama Kitabı (Codebook — Tanım, Dahil/Hariç ve Mazmun Ölçütleri)", expanded=False):
+        cb_rows = [
+            {
+                "Tema": r.theme_name,
+                "Kuramsal Tanım": r.definition,
+                "Dahil Etme Ölçütü": r.inclusion_criteria,
+                "Hariç Tutma Ölçütü": r.exclusion_criteria,
+                "Kökler": ", ".join(r.stems),
+            }
+            for r in st.session_state.academic_codebook.values()
+        ]
+        st.dataframe(cb_rows, use_container_width=True, hide_index=True)
 
-    with st.expander(f"{active_profile.name} Makamı — Kullanılan Dörtlü ve Beşli Kalıplar", expanded=False):
-        st.write(f"**Seyir Yapısı:** {active_profile.seyir_character}")
-        st.write(f"**Kuramsal Not:** {active_profile.alteration_hint}")
+    with st.expander(f"🎼 {active_profile.name} Makamı — Dörtlü ve Beşli Kalıpları", expanded=False):
+        st.write(f"**Seyir Yapısı:** {active_profile.seyir_character} | **İpucu:** {active_profile.alteration_hint}")
         pat_rows = [
             {
                 "Kalıp Adı": p.name,
                 "Tür": p.category,
                 "Yarım Ton Adımları": " - ".join(str(x) for x in p.midi_steps),
-                "Genişlik (Yarım Ton)": p.span_semitones,
-                "Türk Müziği Aralık Karakteri": p.tr_interval_hint,
-                "Açıklama": p.description,
+                "Genişlik": p.span_semitones,
+                "Aralık Karakteri": p.tr_interval_hint,
             }
             for p in active_profile.patterns
         ]
         st.dataframe(pat_rows, use_container_width=True, hide_index=True)
 
     st.divider()
+    st.subheader("1. Güfte Metni ve Bağlamlı Tematik Doğrulama")
 
-    st.subheader("1. Türkü Metni Girişi ve Tematik Onay")
-    lyrics_input = st.text_area(
-        "Türkü Metnini Yazın veya Düzenleyin",
-        value=st.session_state.lyrics_text,
-        height=135,
-    )
+    lyrics_input = st.text_area("Türkü Güftesini Girin veya Düzenleyin", value=st.session_state.lyrics_text, height=130)
     st.session_state.lyrics_text = lyrics_input
 
-    words_list = extract_words_from_lyrics(lyrics_input)
+    words_ctx = extract_words_with_context(lyrics_input)
 
-    col_btn, col_filter = st.columns([1, 2])
-    if col_btn.button("Sözlük Önerilerini Onayla", use_container_width=True):
-        for w_order, _, w_str in words_list:
-            sugg, _ = suggest_themes_for_word(w_str, st.session_state.theme_lexicon)
+    col_a, col_b = st.columns([1, 2])
+    if col_a.button("Kural Önerilerini Toplu Onayla", use_container_width=True):
+        for w_order, _, w_str, _ in words_ctx:
+            sugg_t, _, _ = classify_word_academically(w_str, st.session_state.academic_codebook)
             key = f"{w_order}:{normalize_tr_word(w_str)}"
-            st.session_state.approved_themes[key] = sugg[0]
-            st.session_state[f"approve_select_{w_order}_{normalize_tr_word(w_str)}"] = sugg[0]
+            st.session_state.approved_themes[key] = sugg_t
+            st.session_state[f"app_sel_{w_order}_{normalize_tr_word(w_str)}"] = sugg_t
         st.rerun()
 
-    only_thematic_filter = col_filter.checkbox(
-        "Kontur ve dörtlü/beşli görünümünde yalnızca tematik kelimeleri göster (Eşleşme Yok hariç)",
+    only_coded_themes = col_b.checkbox(
+        "Tablo ve grafiklerde yalnızca kodlanmış temaları göster (Tema Dışı ve Kodlanmamış hariç)",
         value=False,
     )
 
-    if words_list:
+    if words_ctx:
         grid_cols = st.columns(3)
-        for idx, (w_order, line_no, w_str) in enumerate(words_list):
-            sugg_list, _ = suggest_themes_for_word(w_str, st.session_state.theme_lexicon)
-            auto_pick = sugg_list[0]
+        for idx, (w_order, line_no, w_str, line_ctx) in enumerate(words_ctx):
+            sugg_t, rule_reason, _ = classify_word_academically(w_str, st.session_state.academic_codebook)
             key = f"{w_order}:{normalize_tr_word(w_str)}"
-            widget_key = f"approve_select_{w_order}_{normalize_tr_word(w_str)}"
-            current_choice = st.session_state.approved_themes.get(key, auto_pick)
-            if widget_key not in st.session_state and current_choice in theme_options:
-                st.session_state[widget_key] = current_choice
+            w_key = f"app_sel_{w_order}_{normalize_tr_word(w_str)}"
+            curr_val = st.session_state.approved_themes.get(key, sugg_t)
+            if w_key not in st.session_state and curr_val in theme_options:
+                st.session_state[w_key] = curr_val
 
             with grid_cols[idx % 3]:
                 picked = st.selectbox(
-                    f"#{w_order} (S.{line_no}) — **{w_str}** [{auto_pick}]",
+                    f"#{w_order} (S.{line_no}) — **{w_str}** [{sugg_t}]",
                     options=theme_options,
-                    key=widget_key,
+                    key=w_key,
+                    help=f"Dize: {line_ctx} | {rule_reason}",
                 )
                 st.session_state.approved_themes[key] = picked
 
-    df_contour, amb_warnings = build_word_contour_dataframe(
+    df_contour, mazmun_warnings = build_word_contour_dataframe(
         lyrics_input,
         enriched,
         makam_profile=active_profile,
         full_library=full_library,
-        lexicon=st.session_state.theme_lexicon,
+        codebook=st.session_state.academic_codebook,
         approved_map=st.session_state.approved_themes,
         window_mode=window_mode,
         search_all_library=search_all_library,
     )
 
-    if amb_warnings:
-        for warn in amb_warnings:
-            st.caption(f"⚠️ {warn}")
+    if mazmun_warnings:
+        st.markdown("**Çok Anlamlılık / Mazmun Bağlam Uyarıları:**")
+        for mw in mazmun_warnings:
+            st.caption(f"• {mw}")
 
     st.divider()
     st.subheader(f"2. Ezgisel Kontur ve {active_profile.name} Dörtlü / Beşli Tespiti")
 
     if not df_contour.empty:
         view_df = df_contour.copy()
-        if only_thematic_filter:
-            view_df = view_df[view_df["Onaylanan Tema"] != "Eşleşme Yok"].reset_index(drop=True)
+        if only_coded_themes:
+            excluded = {"Tema Dışı (Kısa/İşlevsel)", "Kodlanmamış (Aday Sözcük)"}
+            view_df = view_df[~view_df["Onaylanan Tema"].isin(excluded)].reset_index(drop=True)
 
         if view_df.empty:
-            st.info("Filtre kriterine uyan tematik kelime bulunamadı. Filtreyi kapatıp tüm kelimeleri görebilirsiniz.")
+            st.info("Seçili filtreye uygun tematik sözcük bulunmuyor.")
         else:
             left_col, right_col = st.columns([1.3, 1.05])
 
             with left_col:
-                st.markdown("**Tematik Kelime Ezgisel Konturu**")
-                contour_cols = [
+                st.markdown("**Tematik Sözcük Ezgisel Konturu**")
+                c_cols = [
                     "Sıra",
                     "Satır",
                     "Kelime",
@@ -877,11 +915,11 @@ try:
                     "Net Yön Değişimi",
                     "Pencere Notaları",
                 ]
-                st.dataframe(view_df[contour_cols], use_container_width=True, hide_index=True)
+                st.dataframe(view_df[c_cols], use_container_width=True, hide_index=True)
 
             with right_col:
                 st.markdown(f"**{active_profile.name} — Dörtlü / Beşli Tespiti**")
-                pattern_cols = [
+                p_cols = [
                     "Kelime",
                     "Onaylanan Tema",
                     "Dörtlü / Beşli",
@@ -889,24 +927,33 @@ try:
                     "Uyum (%)",
                     "Genişlik (Yarım Ton)",
                 ]
-                st.dataframe(view_df[pattern_cols], use_container_width=True, hide_index=True)
+                st.dataframe(view_df[p_cols], use_container_width=True, hide_index=True)
 
-            with st.expander("Tespit Edilen Dörtlü / Beşli Kalıp Ayrıntıları"):
+            with st.expander("Kodlama Gerekçesi, Dize Bağlamı ve Kalıp Ayrıntıları"):
                 st.dataframe(
-                    view_df[["Kelime", "Onaylanan Tema", "Dörtlü / Beşli", "Pencere Notaları", "Kalıp Notu"]],
+                    view_df[
+                        [
+                            "Kelime",
+                            "Dize Bağlamı",
+                            "Onaylanan Tema",
+                            "Kodlama Kuralı",
+                            "Doğrulama Durumu",
+                            "Dörtlü / Beşli",
+                            "Kalıp Notu",
+                        ]
+                    ],
                     use_container_width=True,
                     hide_index=True,
                 )
 
             g1, g2 = st.columns(2)
             with g1:
-                st.markdown("**Kelime Sırasına Göre Ezgisel Kontur (Ortalama MIDI)**")
-                chart_df = view_df.set_index("Kelime")[["Ortalama MIDI", "Genişlik (Yarım Ton)"]]
-                st.line_chart(chart_df, use_container_width=True)
+                st.markdown("**Sözcük Sırasına Göre Ezgisel Kontur (Ortalama MIDI)**")
+                st.line_chart(view_df.set_index("Kelime")[["Ortalama MIDI", "Genişlik (Yarım Ton)"]], use_container_width=True)
 
             with g2:
                 st.markdown("**Temalara Göre Ortalama MIDI ve Dörtlü/Beşli Uyumu (%)**")
-                theme_summary = (
+                t_sum = (
                     view_df.groupby("Onaylanan Tema", as_index=False)
                     .agg(
                         Kelime_Sayisi=("Kelime", "count"),
@@ -915,28 +962,28 @@ try:
                     )
                     .round(2)
                 )
-                st.bar_chart(
-                    theme_summary.set_index("Onaylanan Tema")[["Ortalama_MIDI", "Ortalama_Uyum"]],
-                    use_container_width=True,
-                )
-                st.dataframe(theme_summary, use_container_width=True, hide_index=True)
-    else:
-        st.info("Analiz edilecek en az iki harfli bir kelime girin.")
+                st.bar_chart(t_sum.set_index("Onaylanan Tema")[["Ortalama_MIDI", "Ortalama_Uyum"]], use_container_width=True)
+                st.dataframe(t_sum, use_container_width=True, hide_index=True)
 
-    with st.expander("Ayrıştırılan Nota Olaylarını Görüntüle"):
-        note_rows = [
-            {
-                "Sıra": idx + 1,
-                "Nota": n.pitch_name,
-                "MIDI": n.pitch_midi,
-                "Başlangıç": n.onset,
-                "Süre": n.duration,
-                "Öncekinden Aralık": n.interval_from_prev if n.interval_from_prev is not None else "-",
-                "Hece/Söz": n.lyric or "-",
-            }
-            for idx, n in enumerate(enriched)
-        ]
-        st.dataframe(note_rows, use_container_width=True, hide_index=True)
+            st.download_button(
+                label="Analiz Tablosunu CSV Olarak İndir",
+                data=view_df.to_csv(index=False).encode("utf-8-sig"),
+                file_name=f"turku_analiz_{active_profile.name.lower()}.csv",
+                mime="text/csv",
+            )
+
+        with st.expander("📄 Makale / Rapor İçin Taslak Yöntem Metni"):
+            manual_edits = int((df_contour["Doğrulama Durumu"] != "Kural Önerisi Korundu").sum())
+            method_text = (
+                f"Çalışmada güfte metni nitel içerik analizi kodlama kitabına (codebook) göre ön-sınıflandırılmış, "
+                f"işlevsel sözcükler ayrıştırılmış ve çok anlamlı/mazmun içeren sözcükler dize bağlamı eşliğinde "
+                f"araştırmacı doğrulamasından geçirilmiştir (toplam {len(df_contour)} sözcük, {manual_edits} araştırmacı müdahalesi/kodlaması). "
+                f"Ezgisel kontur ve {window_mode.lower()} kapsamında {active_profile.name} makamının tanımlı dörtlü ve beşli kalıplarıyla "
+                f"aralık/genişlik eşleşmesi birlikte değerlendirilmiştir."
+            )
+            st.code(method_text, language=None)
+    else:
+        st.info("Analiz edilecek en az iki harfli bir sözcük girin.")
 
 except Exception as exc:
     st.error("Analiz sırasında bir hata oluştu:")

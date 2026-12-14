@@ -291,69 +291,70 @@ def parse_musicxml_full(uploaded_file, merge_syllables: bool = True) -> tuple[pd
                     dur_beats = 1.0
 
             lyric_el = note_el.find("./lyric")
+            raw_syl_attr = ""
             if lyric_el is not None:
                 syllabic_el = lyric_el.find("./syllabic")
                 text_el = lyric_el.find("./text")
-                syl_text = (text_el.text or "").strip() if text_el is not None else ""
+                raw_syl_attr = (text_el.text or "").strip() if text_el is not None else ""
+                syl_text = raw_syl_attr
                 syl_type = (syllabic_el.text or "").strip().lower() if syllabic_el is not None else ""
+
+                clean_part = re.sub(r"^[-_]+|[-_]+$", "", syl_text).strip()
 
                 if syl_type == "begin":
                     has_explicit_syllabic_chain = True
                     word_seq += 1
-                    pending_syllable_parts = [syl_text] if syl_text else []
-                    current_word = syl_text if syl_text else f"sozcuk_{word_seq}"
-                    syl_label = syl_text if syl_text else "~"
+                    pending_syllable_parts = [clean_part] if clean_part else []
+                    current_word = clean_part if clean_part else f"sozcuk_{word_seq}"
+                    syl_label = clean_part if clean_part else "~"
+
                 elif syl_type in ("middle", "end"):
                     has_explicit_syllabic_chain = True
-                    if syl_text:
-                        pending_syllable_parts.append(syl_text)
-                    syl_label = syl_text if syl_text else "~"
-                    if syl_type == "end" and pending_syllable_parts:
-                        resolved_w = "".join(pending_syllable_parts)
-                        target_seq = word_seq
-                        for prev_r in reversed(rows):
-                            if prev_r["_word_seq"] == target_seq:
-                                prev_r["word"] = resolved_w
-                            else:
-                                break
-                        current_word = resolved_w
-                        pending_syllable_parts = []
-                elif syl_type == "single":
-                    word_seq += 1
-                    pending_syllable_parts = []
-                    current_word = syl_text if syl_text else f"sozcuk_{word_seq}"
-                    syl_label = syl_text if syl_text else "~"
-                else:
-                    # <syllabic> etiketi yoksa: merge_syllables açıksa ardışık heceleri birleştirir
-                    if syl_text:
-                        cleaned_syl = re.sub(r"[-_]+$", "", syl_text).strip()
-                        ends_with_hyphen = syl_text.endswith("-") or syl_text.endswith("_")
-                        if merge_syllables and current_word and not has_explicit_syllabic_chain:
-                            # Önceki parça tireyle bitiyorsa veya kısa hece parçasıysa birleştir
-                            prev_ends_hyphen = rows and str(rows[-1].get("_raw_syl_text", "")).endswith(("-", "_"))
-                            is_short_fragment = len(normalize_text(cleaned_syl)) <= 3 and len(normalize_text(current_word)) <= 8
-                            if prev_ends_hyphen or is_short_fragment:
-                                merged = normalize_text(current_word)
-                                if not merged.isupper() or len(cleaned_syl) <= 3:
-                                    prev_clean = re.sub(r"[-_]+$", "", str(rows[-1].get("_raw_syl_text", "") or current_word))
-                                    new_word = prev_clean + cleaned_syl
-                                    target_seq = word_seq
-                                    for prev_r in reversed(rows):
-                                        if prev_r["_word_seq"] == target_seq:
-                                            prev_r["word"] = new_word
-                                        else:
-                                            break
-                                    current_word = new_word
+                    if clean_part:
+                        if not pending_syllable_parts:
+                            word_seq += 1
+                        pending_syllable_parts.append(clean_part)
+                    syl_label = clean_part if clean_part else "~"
+
+                    if syl_type == "end":
+                        if pending_syllable_parts:
+                            resolved_w = "".join(pending_syllable_parts)
+                            target_seq = word_seq
+                            for prev_r in reversed(rows):
+                                if prev_r["_word_seq"] == target_seq:
+                                    prev_r["word"] = resolved_w
                                 else:
-                                    word_seq += 1
-                                    current_word = cleaned_syl
-                            else:
-                                word_seq += 1
-                                current_word = cleaned_syl
+                                    break
+                            current_word = resolved_w
+                        pending_syllable_parts = []
+
+                elif syl_type == "single":
+                    has_explicit_syllabic_chain = True
+                    pending_syllable_parts = []
+                    word_seq += 1
+                    current_word = clean_part if clean_part else f"sozcuk_{word_seq}"
+                    syl_label = clean_part if clean_part else "~"
+
+                else:
+                    # <syllabic> etiketi yoksa: yalnızca önceki hece açıkça tire/alt çizgi
+                    # ile bittiyse ve merge_syllables aktifse birleştir; aksi halde yeni sözcük başlat.
+                    if clean_part:
+                        prev_ended_with_hyphen = bool(
+                            rows and re.search(r"[-_]+$", str(rows[-1].get("_raw_syl_text", "")))
+                        )
+                        if merge_syllables and prev_ended_with_hyphen and current_word and not has_explicit_syllabic_chain:
+                            new_word = f"{current_word}{clean_part}"
+                            target_seq = word_seq
+                            for prev_r in reversed(rows):
+                                if prev_r["_word_seq"] == target_seq:
+                                    prev_r["word"] = new_word
+                                else:
+                                    break
+                            current_word = new_word
                         else:
                             word_seq += 1
-                            current_word = cleaned_syl if cleaned_syl else f"sozcuk_{word_seq}"
-                        syl_label = cleaned_syl if cleaned_syl else "~"
+                            current_word = clean_part
+                        syl_label = clean_part
                     else:
                         syl_label = "~"
             else:
@@ -361,10 +362,6 @@ def parse_musicxml_full(uploaded_file, merge_syllables: bool = True) -> tuple[pd
                     word_seq = max(word_seq, 1)
                     current_word = f"sozcuk_{word_seq}"
                 syl_label = "~"
-
-            raw_syl_attr = ""
-            if lyric_el is not None and lyric_el.find("./text") is not None and lyric_el.find("./text").text:
-                raw_syl_attr = lyric_el.find("./text").text.strip()
 
             event_idx += 1
             rows.append({
@@ -476,7 +473,6 @@ def detect_makam_from_xml(meta: dict) -> tuple[str, list[dict]]:
         p_guclu_pc = note_pitch_class(p_guclu)
         p_scale_pcs = {note_pitch_class(x) for x in prof["scale"]}
 
-        # 1. Durak / karar uyumu (oktav bağımsız perde sınıfı + tam nota bonusu)
         if final_n == p_durak:
             score += 42.0
             reasons.append(f"Karar perdesi birebir uyumlu ({final_n})")
@@ -484,7 +480,6 @@ def detect_makam_from_xml(meta: dict) -> tuple[str, list[dict]]:
             score += 36.0
             reasons.append(f"Karar perdesi uyumlu ({final_pc} ≈ {p_durak_pc})")
 
-        # 2. Güçlü / yoğunluk perdesi uyumu (oktav bağımsız)
         if guclu_n == p_guclu:
             score += 26.0
             reasons.append(f"Güçlü birebir uyumlu ({guclu_n})")
@@ -495,7 +490,6 @@ def detect_makam_from_xml(meta: dict) -> tuple[str, list[dict]]:
             score += 14.0
             reasons.append(f"Makam güçlüsü ({p_guclu_pc}) eserde ağırlıklı")
 
-        # 3. Seyir karakteri uyumu
         seyir_low = seyir_t.lower()
         prof_seyir_low = prof["seyir"].lower()
         if ("çıkıcı" in seyir_low and "çıkıcı" in prof_seyir_low) or (
@@ -504,7 +498,6 @@ def detect_makam_from_xml(meta: dict) -> tuple[str, list[dict]]:
             score += 12.0
             reasons.append(f"Seyir ({seyir_t}) uyumlu")
 
-        # 4. Perde sınıfı süre kapsama oranı
         matched_dur = sum(dur for n, dur in dur_map.items() if note_pitch_class(n) in p_scale_pcs)
         coverage_pct = (matched_dur / total_dur) * 100.0
         score += (coverage_pct / 100.0) * 20.0

@@ -1,9 +1,24 @@
 from __future__ import annotations
 
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
+import streamlit as st
 
+# ---------------------------------------------------------------------------
+# 1. SAYFA AYARLARI (HER ZAMAN EN ÜSTTE)
+# ---------------------------------------------------------------------------
+st.set_page_config(
+    page_title="TürküAnaliz — Makam ve Seyir Analizi",
+    page_icon="🎵",
+    layout="wide",
+)
+
+
+# ---------------------------------------------------------------------------
+# 2. VERİ YAPILARI VE MAKAM KATALOĞU
+# ---------------------------------------------------------------------------
 @dataclass
 class NoteEvent:
     """Tek bir nota veya ses olayını temsil eder."""
@@ -19,7 +34,7 @@ class NoteEvent:
 class MakamProfile:
     """Arel-Ezgi-Uzdilek yaklaşımı ve seyir kurallarına göre makam tanımı."""
     name: str
-    default_tonic_midi: int       # Varsayılan karar (durak) MIDI değeri (örn. La4 = 69)
+    default_tonic_midi: int
     default_tonic_name: str
     scale_degrees_semitones: List[int]
     dominant_degrees: List[int]
@@ -33,8 +48,20 @@ class MakamProfile:
     notes: str = ""
 
 
+NOTE_NAMES_TR = ["Do", "Do#", "Re", "Re#", "Mi", "Fa", "Fa#", "Sol", "Sol#", "La", "La#", "Si"]
+STEP_TO_SEMITONE = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+
+
+def midi_to_tr_name(midi_val: float) -> str:
+    """MIDI numarasını (ör. 69 -> La4) Türkçe nota adına çevirir."""
+    m_int = int(round(midi_val))
+    octave = (m_int // 12) - 1
+    pc = m_int % 12
+    return f"{NOTE_NAMES_TR[pc]}{octave}"
+
+
 def build_makam_catalog() -> Dict[str, MakamProfile]:
-    """Uşşak, Beyati, Hüseyni ve Hicaz makamları için örnek kuramsal katalog."""
+    """Uşşak, Beyati, Hüseyni ve Hicaz makamları için kuramsal katalog."""
     return {
         "Uşşak": MakamProfile(
             name="Uşşak",
@@ -49,7 +76,7 @@ def build_makam_catalog() -> Dict[str, MakamProfile]:
             seyir_band_max_deg=12,
             characteristic_intervals=[2, 1, 2],
             alteration_hint="2. derecede koma bemol, alt bölgeden çıkış ve 5. derece (Hüseyni) vurgusu",
-            notes="Çıkıcı seyirli; güçlü genellikle 5. derece civarında belirginleşir.",
+            notes="Çıkıcı seyirli; güçlü genellikle 5. derece (Hüseyni) civarında belirginleşir.",
         ),
         "Beyati": MakamProfile(
             name="Beyati",
@@ -99,6 +126,131 @@ def build_makam_catalog() -> Dict[str, MakamProfile]:
     }
 
 
+# ---------------------------------------------------------------------------
+# 3. MUSICXML AYRIŞTIRICI VE ÖRNEK VERİ
+# ---------------------------------------------------------------------------
+def parse_musicxml_bytes(xml_bytes: bytes) -> Tuple[List[NoteEvent], Optional[str]]:
+    """
+    MusicXML içeriğinden ilk part/ses kanalındaki notaları NoteEvent listesine çevirir.
+    Ayrıca varsa dosya içindeki başlık/işaret bilgisini döndürür.
+    """
+    root = ET.fromstring(xml_bytes)
+
+    # Varsa iş başlığı
+    work_title_el = root.find(".//work/work-title")
+    movement_title_el = root.find(".//movement-title")
+    title = None
+    if work_title_el is not None and work_title_el.text and work_title_el.text.strip():
+        title = work_title_el.text.strip()
+    elif movement_title_el is not None and movement_title_el.text and movement_title_el.text.strip():
+        title = movement_title_el.text.strip()
+
+    part = root.find(".//part")
+    if part is None:
+        raise ValueError("MusicXML dosyasında <part> öğesi bulunamadı.")
+
+    notes: List[NoteEvent] = []
+    current_onset = 0.0
+    divisions = 1.0
+
+    for measure in part.findall("measure"):
+        div_el = measure.find("attributes/divisions")
+        if div_el is not None and div_el.text:
+            try:
+                divisions = max(1.0, float(div_el.text.strip()))
+            except ValueError:
+                pass
+
+        beat_pos_in_measure = 0.0
+        for child in list(measure):
+            if child.tag == "backup":
+                dur_el = child.find("duration")
+                if dur_el is not None and dur_el.text:
+                    q_dur = float(dur_el.text.strip()) / divisions
+                    current_onset = max(0.0, current_onset - q_dur)
+                    beat_pos_in_measure = max(0.0, beat_pos_in_measure - q_dur)
+                continue
+
+            if child.tag == "forward":
+                dur_el = child.find("duration")
+                if dur_el is not None and dur_el.text:
+                    q_dur = float(dur_el.text.strip()) / divisions
+                    current_onset += q_dur
+                    beat_pos_in_measure += q_dur
+                continue
+
+            if child.tag != "note":
+                continue
+
+            is_chord = child.find("chord") is not None
+            is_rest = child.find("rest") is not None
+
+            dur_el = child.find("duration")
+            if dur_el is not None and dur_el.text:
+                q_dur = max(0.05, float(dur_el.text.strip()) / divisions)
+            else:
+                q_dur = 1.0
+
+            note_start = (current_onset - q_dur) if is_chord else current_onset
+
+            # Kuvvetli zaman tahmini: ölçü başı yüksek, diğer vuruşlar orta/düşük
+            beat_strength = 1.5 if beat_pos_in_measure < 0.05 else (1.2 if abs(beat_pos_in_measure % 1.0) < 0.05 else 0.9)
+
+            if not is_rest:
+                pitch_el = child.find("pitch")
+                if pitch_el is not None:
+                    step_el = pitch_el.find("step")
+                    oct_el = pitch_el.find("octave")
+                    alter_el = pitch_el.find("alter")
+
+                    if step_el is not None and step_el.text and oct_el is not None and oct_el.text:
+                        step = step_el.text.strip().upper()
+                        octave = int(oct_el.text.strip())
+                        alter = float(alter_el.text.strip()) if (alter_el is not None and alter_el.text) else 0.0
+
+                        base_semi = STEP_TO_SEMITONE.get(step, 0)
+                        midi_val = (octave + 1) * 12 + base_semi + alter
+                        notes.append(
+                            NoteEvent(
+                                pitch_midi=midi_val,
+                                pitch_name=midi_to_tr_name(midi_val),
+                                onset=round(note_start, 3),
+                                duration=round(q_dur, 3),
+                                beat_strength=beat_strength,
+                            )
+                        )
+
+            if not is_chord:
+                current_onset += q_dur
+                beat_pos_in_measure += q_dur
+
+    if not notes:
+        raise ValueError("MusicXML dosyasında analiz edilebilir nota bulunamadı.")
+
+    return notes, title
+
+
+def sample_melody() -> List[NoteEvent]:
+    """Varsayılan test ezgisi (La4 / 69 kararlı, inici-çıkıcı hareketli)."""
+    raw = [
+        (76, "Mi5", 0.0, 1.0, 1.5),
+        (74, "Re5", 1.0, 1.0, 1.0),
+        (72, "Do5", 2.0, 1.0, 1.2),
+        (71, "Si4", 3.0, 1.0, 1.0),
+        (76, "Mi5", 4.0, 1.5, 1.5),
+        (77, "Fa5", 5.5, 0.5, 1.0),
+        (76, "Mi5", 6.0, 1.0, 1.3),
+        (74, "Re5", 7.0, 1.0, 1.0),
+        (72, "Do5", 8.0, 1.0, 1.2),
+        (71, "Si4", 9.0, 1.0, 1.0),
+        (69, "La4", 10.0, 2.0, 1.6),
+    ]
+    return [NoteEvent(m, name, onset, dur, beat) for m, name, onset, dur, beat in raw]
+
+
+# ---------------------------------------------------------------------------
+# 4. MAKAM VE SEYİR ANALİZ MOTORU
+# ---------------------------------------------------------------------------
 def enrich_notes(notes: List[NoteEvent]) -> List[NoteEvent]:
     """Ardışık perde aralıklarını hesaplayarak nota olaylarını zenginleştirir."""
     enriched: List[NoteEvent] = []
@@ -108,7 +260,7 @@ def enrich_notes(notes: List[NoteEvent]) -> List[NoteEvent]:
         enriched.append(
             NoteEvent(
                 pitch_midi=n.pitch_midi,
-                pitch_name=n.pitch_name,
+                pitch_name=n.pitch_name or midi_to_tr_name(n.pitch_midi),
                 onset=n.onset,
                 duration=max(0.01, n.duration),
                 beat_strength=max(0.1, n.beat_strength),
@@ -342,60 +494,109 @@ def evaluate_makam_candidates(
         final_score = round(max(0.0, (raw_score - penalty)) * 100.0, 1)
 
         mismatch_warning = None
-        if declared_makam and declared_makam.strip().lower() != name.lower() and final_score >= 70.0:
+        if (
+            declared_makam
+            and declared_makam != "Belirtilmedi"
+            and declared_makam.strip().lower() != name.lower()
+            and final_score >= 70.0
+        ):
             mismatch_warning = (
-                f"Dosya/etiket makamı ('{declared_makam}') ile hesaplanan aday ('{name}') farklı."
+                f"Seçilen/etiket makamı ('{declared_makam}') ile hesaplanan aday ('{name}') farklı."
             )
 
         results.append(
             {
-                "makam": name,
-                "puan": final_score,
-                "tahmini_durak_midi": round(tonic_midi, 1),
-                "beklenen_seyir": profile.seyir_type,
-                "tespit_edilen_seyir": detected_seyir,
-                "bilesenler": {
-                    "durak_30": round(s_durak * 100, 1),
-                    "guclu_asma_25": round(s_guclu * 100, 1),
-                    "seyir_20": round(s_seyir * 100, 1),
-                    "perde_15": round(s_perde * 100, 1),
-                    "aralik_koma_10": round(s_aralik * 100, 1),
-                    "ceza": round(penalty * 100, 1),
-                },
-                "uyari": mismatch_warning,
+                "Makam": name,
+                "Uyum Puanı": final_score,
+                "Tahmini Durak": f"{midi_to_tr_name(tonic_midi)} (MIDI {round(tonic_midi, 1)})",
+                "Tespit Edilen Seyir": detected_seyir,
+                "Beklenen Seyir": profile.seyir_type,
+                "Durak (%30)": round(s_durak * 100, 1),
+                "Güçlü/Asma (%25)": round(s_guclu * 100, 1),
+                "Seyir (%20)": round(s_seyir * 100, 1),
+                "Perde (%15)": round(s_perde * 100, 1),
+                "Aralık (%10)": round(s_aralik * 100, 1),
+                "Ceza": round(penalty * 100, 1),
+                "Uyarı": mismatch_warning or "-",
             }
         )
 
-    results.sort(key=lambda x: x["puan"], reverse=True)
+    results.sort(key=lambda x: x["Uyum Puanı"], reverse=True)
     return results
 
 
-def sample_melody() -> List[NoteEvent]:
-    """Örnek ezgi (La4 / 69 kararlı, inici-çıkıcı hareketli)."""
-    raw = [
-        (76, "Mi5", 0.0, 1.0, 1.5),
-        (74, "Re5", 1.0, 1.0, 1.0),
-        (72, "Do5", 2.0, 1.0, 1.2),
-        (71, "Si4", 3.0, 1.0, 1.0),
-        (76, "Mi5", 4.0, 1.5, 1.5),
-        (77, "Fa5", 5.5, 0.5, 1.0),
-        (76, "Mi5", 6.0, 1.0, 1.3),
-        (74, "Re5", 7.0, 1.0, 1.0),
-        (72, "Do5", 8.0, 1.0, 1.2),
-        (71, "Si4", 9.0, 1.0, 1.0),
-        (69, "La4", 10.0, 2.0, 1.6),
-    ]
-    return [NoteEvent(m, name, onset, dur, beat) for m, name, onset, dur, beat in raw]
+# ---------------------------------------------------------------------------
+# 5. STREAMLIT ARAYÜZÜ
+# ---------------------------------------------------------------------------
+st.title("🎵 TürküAnaliz — Makam ve Seyir Analizi")
+st.caption("Durak, güçlü/asma karar, seyir yönü, perde dağılımı ve aralık tutarlılığına dayalı kuramsal makam değerlendirme arayüzü.")
 
+catalog = build_makam_catalog()
 
-if __name__ == "__main__":
-    melody = sample_melody()
-    ranking = evaluate_makam_candidates(melody, declared_makam="Beyati")
-    for row in ranking:
-        b = row["bilesenler"]
-        print(
-            f"{row['makam']:10s} | Puan: {row['puan']:5.1f} | "
-            f"Durak: {b['durak_30']:4.1f} | Güçlü: {b['guclu_asma_25']:4.1f} | "
-            f"Seyir: {b['seyir_20']:4.1f} ({row['tespit_edilen_seyir']}/{row['beklenen_seyir']}) | "
-            f"Perde: {b['perde_15']:4.1f} | Aralık: {b['aralik_koma_10']:4.1f}"
-        )
+with st.sidebar:
+    st.header("Girdi ve Ayarlar")
+    uploaded_file = st.file_uploader("MusicXML (.xml / .musicxml) Yükle", type=["xml", "musicxml"])
+    declared_makam = st.selectbox(
+        "Dosya / Repertuvar Makamı (Opsiyonel)",
+        ["Belirtilmedi"] + list(catalog.keys()),
+    )
+    selected_makam = st.selectbox("Detaylı İncelenecek Makam", list(catalog.keys()))
+
+try:
+    source_label = "Yerleşik Örnek Ezgi (La4 Kararlı / İnci-Çıkıcı)"
+    if uploaded_file is not None:
+        notes, xml_title = parse_musicxml_bytes(uploaded_file.getvalue())
+        source_label = f"Yüklenen Dosya: {uploaded_file.name}" + (f" — {xml_title}" if xml_title else "")
+    else:
+        notes = sample_melody()
+
+    enriched = enrich_notes(notes)
+    ranking = evaluate_makam_candidates(notes, catalog=catalog, declared_makam=declared_makam)
+    top_result = ranking[0]
+
+    st.info(f"**Aktif Kaynak:** {source_label} | **Toplam Nota:** {len(enriched)}")
+
+    # Üst Metrik Kartları
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("En Yüksek Aday Makam", top_result["Makam"], f"{top_result['Uyum Puanı']} / 100")
+    c2.metric("İlk Nota / Son Nota", f"{enriched[0].pitch_name} → {enriched[-1].pitch_name}")
+    c3.metric("Tahmini Durak", top_result["Tahmini Durak"])
+    c4.metric("Tespit Edilen Seyir", top_result["Tespit Edilen Seyir"])
+
+    # Çelişki veya Uyarı Mesajı
+    for row in ranking[:2]:
+        if row["Uyarı"] != "-":
+            st.warning(row["Uyarı"])
+
+    st.divider()
+
+    # Makam Uyum Tablosu
+    st.subheader("Makam Uyum Sıralaması")
+    st.dataframe(ranking, use_container_width=True, hide_index=True)
+
+    # Seçili Makam Kuramsal Bilgisi
+    prof = catalog[selected_makam]
+    st.subheader(f"Kuramsal Profil: {prof.name}")
+    st.write(f"**Varsayılan Durak:** {prof.default_tonic_name} | **Beklenen Seyir:** `{prof.seyir_type}`")
+    st.write(f"**Alterasyon / İpucu:** {prof.alteration_hint}")
+    st.write(f"**Not:** {prof.notes}")
+
+    # Nota Akışı Özeti
+    with st.expander("Ayrıştırılan Nota Olaylarını Görüntüle"):
+        note_rows = [
+            {
+                "Sıra": idx + 1,
+                "Nota": n.pitch_name,
+                "MIDI": n.pitch_midi,
+                "Başlangıç": n.onset,
+                "Süre": n.duration,
+                "Vuruş Ağırlığı": n.beat_strength,
+                "Öncekinden Aralık": n.interval_from_prev if n.interval_from_prev is not None else "-",
+            }
+            for idx, n in enumerate(enriched)
+        ]
+        st.dataframe(note_rows, use_container_width=True, hide_index=True)
+
+except Exception as exc:
+    st.error("Analiz sırasında bir hata oluştu:")
+    st.exception(exc)

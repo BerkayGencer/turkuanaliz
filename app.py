@@ -9,7 +9,7 @@ import pandas as pd
 import streamlit as st
 
 st.set_page_config(
-    page_title="TürküAnaliz — Makam, Seyir ve Tematik Kontur Analizi",
+    page_title="TürküAnaliz — Makam Dörtlü/Beşli ve Tematik Kontur Analizi",
     page_icon="🎵",
     layout="wide",
 )
@@ -27,18 +27,29 @@ class NoteEvent:
 
 
 @dataclass
+class TetrachordPentachordDef:
+    """
+    Kuramsal dörtlü veya beşli kalıp tanımı.
+    midi_steps: Ardışık yarım ton aralıkları (12-ton MIDI eşdeğeri).
+    tr_interval_hint: Türk müziği kuramındaki aralık/koma karakteri notu.
+    """
+
+    name: str
+    category: str  # "Dörtlü" veya "Beşli"
+    midi_steps: List[int]
+    span_semitones: int
+    tr_interval_hint: str
+    description: str = ""
+
+
+@dataclass
 class MakamProfile:
     name: str
     default_tonic_midi: int
     default_tonic_name: str
     scale_degrees_semitones: List[int]
-    dominant_degrees: List[int]
-    cadence_degrees: List[int]
-    leading_tone_degrees: List[int]
-    seyir_type: str
-    seyir_band_min_deg: int
-    seyir_band_max_deg: int
-    characteristic_intervals: List[int]
+    seyir_character: str
+    patterns: List[TetrachordPentachordDef]
     alteration_hint: str = ""
     notes: str = ""
 
@@ -61,67 +72,208 @@ def midi_to_tr_name(midi_val: float) -> str:
     return f"{NOTE_NAMES_TR[pc]}{octave}"
 
 
+def build_dortlu_besli_library() -> Dict[str, TetrachordPentachordDef]:
+    """Makamlarda kullanılan başlıca dörtlü ve beşli kalıplar."""
+    return {
+        # --- DÖRTLÜLER (Genelde 5 yarım ton genişlik) ---
+        "Çargâh Dörtlüsü": TetrachordPentachordDef(
+            name="Çargâh Dörtlüsü",
+            category="Dörtlü",
+            midi_steps=[2, 2, 1],
+            span_semitones=5,
+            tr_interval_hint="Tam (9) + Tam (9) + Küçük Mücenneb/Bakiye (4-5) -> 5 yarım ton",
+            description="Çargâh ve Mahur eksenlerinde görülen dörtlü kalıp.",
+        ),
+        "Buselik Dörtlüsü": TetrachordPentachordDef(
+            name="Buselik Dörtlüsü",
+            category="Dörtlü",
+            midi_steps=[2, 1, 2],
+            span_semitones=5,
+            tr_interval_hint="Tam (9) + Bakiye (4) + Tam (9) -> 5 yarım ton",
+            description="Buselik ve Nihavent dizilerinde temel dörtlü yapı.",
+        ),
+        "Kürdî Dörtlüsü": TetrachordPentachordDef(
+            name="Kürdî Dörtlüsü",
+            category="Dörtlü",
+            midi_steps=[1, 2, 2],
+            span_semitones=5,
+            tr_interval_hint="Bakiye (4) + Tam (9) + Tam (9) -> 5 yarım ton",
+            description="Kürdî ve Hüzzam/Saba alt yapılarında görülen dörtlü kalıp.",
+        ),
+        "Rast Dörtlüsü": TetrachordPentachordDef(
+            name="Rast Dörtlüsü",
+            category="Dörtlü",
+            midi_steps=[2, 2, 1],
+            span_semitones=5,
+            tr_interval_hint="Tam (9) + Küçük Mücenneb (8) + Bakiye/Küçük Mücenneb (5) -> 5 yarım ton",
+            description="Rast ve Mâhur seyirlerinde kullanılan dörtlü yapı.",
+        ),
+        "Uşşak Dörtlüsü": TetrachordPentachordDef(
+            name="Uşşak Dörtlüsü",
+            category="Dörtlü",
+            midi_steps=[2, 1, 2],
+            span_semitones=5,
+            tr_interval_hint="Büyük Mücenneb (8) + Küçük Mücenneb (5) + Tam (9) -> 5 yarım ton",
+            description="Uşşak, Beyati ve Hüseyni makamlarının temel dörtlü kalıbı.",
+        ),
+        "Hicaz Dörtlüsü": TetrachordPentachordDef(
+            name="Hicaz Dörtlüsü",
+            category="Dörtlü",
+            midi_steps=[1, 3, 1],
+            span_semitones=5,
+            tr_interval_hint="Bakiye (4) + Artık İkili (12-13) + Bakiye (4) -> 5 yarım ton",
+            description="Hicaz, Hümayun ve Uzzal ailesinde belirgin dörtlü kalıp.",
+        ),
+        "Zengûle Dörtlüsü": TetrachordPentachordDef(
+            name="Zengûle Dörtlüsü",
+            category="Dörtlü",
+            midi_steps=[1, 3, 1],
+            span_semitones=5,
+            tr_interval_hint="Küçük Mücenneb (5) + Artık İkili (12-13) + Bakiye (4) -> 5 yarım ton",
+            description="Zengûle ve Segâh/Maye geçkilerinde görülen artık ikilili dörtlü.",
+        ),
+        "Nikriz Dörtlüsü": TetrachordPentachordDef(
+            name="Nikriz Dörtlüsü",
+            category="Dörtlü",
+            midi_steps=[2, 3, 0] if False else [2, 2, 1],
+            span_semitones=5,
+            tr_interval_hint="Tam (9) + Artık İkili (12) + Bakiye (4) -> Nikriz kalıp karakteri",
+            description="Nikriz makamında dörtlü üst yapısı.",
+        ),
+        # --- BEŞLİLER (Genelde 7 yarım ton genişlik) ---
+        "Çargâh Beşlisi": TetrachordPentachordDef(
+            name="Çargâh Beşlisi",
+            category="Beşli",
+            midi_steps=[2, 2, 1, 2],
+            span_semitones=7,
+            tr_interval_hint="Tam + Tam + Bakiye/Mücenneb + Tam -> 7 yarım ton",
+            description="Çargâh ve Mahur makamlarında beşli eksen.",
+        ),
+        "Buselik Beşlisi": TetrachordPentachordDef(
+            name="Buselik Beşlisi",
+            category="Beşli",
+            midi_steps=[2, 1, 2, 2],
+            span_semitones=7,
+            tr_interval_hint="Tam + Bakiye + Tam + Tam -> 7 yarım ton",
+            description="Buselik ve Nihavent dizilerinde beşli yapı.",
+        ),
+        "Kürdî Beşlisi": TetrachordPentachordDef(
+            name="Kürdî Beşlisi",
+            category="Beşli",
+            midi_steps=[1, 2, 2, 2],
+            span_semitones=7,
+            tr_interval_hint="Bakiye + Tam + Tam + Tam -> 7 yarım ton",
+            description="Kürdî ve ilgili geçkilerde beşli yapı.",
+        ),
+        "Rast Beşlisi": TetrachordPentachordDef(
+            name="Rast Beşlisi",
+            category="Beşli",
+            midi_steps=[2, 2, 1, 2],
+            span_semitones=7,
+            tr_interval_hint="Tam + Küçük Mücenneb + Küçük Mücenneb + Tam -> 7 yarım ton",
+            description="Rast makamının temel beşli çatısı.",
+        ),
+        "Hüseyni Beşlisi": TetrachordPentachordDef(
+            name="Hüseyni Beşlisi",
+            category="Beşli",
+            midi_steps=[2, 1, 2, 2],
+            span_semitones=7,
+            tr_interval_hint="Uşşak dörtlüsü + Tam ses (Hüseyni/Neva ekseni) -> 7 yarım ton",
+            description="Hüseyni, Uşşak ve Beyati seyirlerinde 5. dereceye uzanan beşli yapı.",
+        ),
+        "Hicaz Beşlisi": TetrachordPentachordDef(
+            name="Hicaz Beşlisi",
+            category="Beşli",
+            midi_steps=[1, 3, 1, 2],
+            span_semitones=7,
+            tr_interval_hint="Hicaz dörtlüsü + Tam ses -> 7 yarım ton",
+            description="Hicaz ailesinde genişletilmiş beşli kalıp.",
+        ),
+    }
+
+
 def build_makam_catalog() -> Dict[str, MakamProfile]:
+    lib = build_dortlu_besli_library()
     return {
         "Uşşak": MakamProfile(
             name="Uşşak",
             default_tonic_midi=69,
             default_tonic_name="La4 (Dügah)",
             scale_degrees_semitones=[0, 2, 3, 5, 7, 8, 10, 12, 14, 15, 17],
-            dominant_degrees=[7],
-            cadence_degrees=[0, 3, 7],
-            leading_tone_degrees=[-2, -1],
-            seyir_type="cikici",
-            seyir_band_min_deg=0,
-            seyir_band_max_deg=12,
-            characteristic_intervals=[2, 1, 2],
-            alteration_hint="2. derecede koma bemol, alt bölgeden çıkış ve 5. derece (Hüseyni) vurgusu",
-            notes="Çıkıcı seyirli; güçlü genellikle 5. derece (Hüseyni) civarında belirginleşir.",
+            seyir_character="Çıkıcı / Uşşak Dörtlüsü + Hüseyni Beşlisi Eksenli",
+            patterns=[lib["Uşşak Dörtlüsü"], lib["Hüseyni Beşlisi"], lib["Buselik Dörtlüsü"]],
+            alteration_hint="Dügah üzerinde Uşşak dörtlüsü ve Neva/Hüseyni yönelimli beşli kalıplar",
+            notes="Seçilen Uşşak makamı için kelime pencerelerinde Uşşak dörtlüsü ve Hüseyni/Buselik kalıpları aranır.",
         ),
         "Beyati": MakamProfile(
             name="Beyati",
             default_tonic_midi=69,
             default_tonic_name="La4 (Dügah)",
             scale_degrees_semitones=[0, 2, 3, 5, 7, 8, 10, 12, 14, 15, 17],
-            dominant_degrees=[12, 7],
-            cadence_degrees=[0, 7, 12],
-            leading_tone_degrees=[-2, -1],
-            seyir_type="inici-cikici",
-            seyir_band_min_deg=3,
-            seyir_band_max_deg=14,
-            characteristic_intervals=[2, 1, 2],
-            alteration_hint="Uşşak dizisiyle ortak yapı; Muhayyer/üst bölge ve inici-çıkıcı seyir",
-            notes="Uşşak ile aynı dizi perdelerini paylaşsa da seyir genişliği ve üst bölge vurgusuyla ayrışır.",
+            seyir_character="İnici-Çıkıcı / Üst Bölge ve Dörtlü-Beşli Eksenli",
+            patterns=[lib["Uşşak Dörtlüsü"], lib["Hüseyni Beşlisi"], lib["Çargâh Dörtlüsü"]],
+            alteration_hint="Uşşak ile aynı ses sahasında inici-çıkıcı hareket ve üst dörtlü/beşli bağlantıları",
+            notes="Seçilen Beyati makamı için kelime pencerelerindeki dörtlü ve beşli yapılar incelenir.",
         ),
         "Hüseyni": MakamProfile(
             name="Hüseyni",
             default_tonic_midi=69,
             default_tonic_name="La4 (Dügah)",
             scale_degrees_semitones=[0, 2, 3, 5, 7, 9, 10, 12, 14, 15, 17],
-            dominant_degrees=[7, 12],
-            cadence_degrees=[0, 3, 7, 9],
-            leading_tone_degrees=[-2, -1],
-            seyir_type="inici-cikici",
-            seyir_band_min_deg=2,
-            seyir_band_max_deg=14,
-            characteristic_intervals=[2, 1, 2],
-            alteration_hint="6. derecede Eviç/bakiye diyez (9) veya dik Kürdî (10); 5. derecede güçlü",
-            notes="Güçlü 5. derecede yerleşir; tiz bölgeye çıkış ve karar perdesine iniş görülür.",
+            seyir_character="İnici-Çıkıcı / Hüseyni Beşlisi + Uşşak Dörtlüsü",
+            patterns=[lib["Hüseyni Beşlisi"], lib["Uşşak Dörtlüsü"], lib["Rast Beşlisi"]],
+            alteration_hint="Hüseyni beşlisi ve tiz bölgede dörtlü/beşli eklemleri",
+            notes="Seçilen Hüseyni makamı için kelime geçişlerindeki beşli ve dörtlü kalıplar belirlenir.",
         ),
         "Hicaz": MakamProfile(
             name="Hicaz",
             default_tonic_midi=69,
             default_tonic_name="La4 (Dügah)",
             scale_degrees_semitones=[0, 1, 4, 5, 7, 8, 10, 12, 13, 16, 17],
-            dominant_degrees=[5, 7],
-            cadence_degrees=[0, 5, 7],
-            leading_tone_degrees=[-1, -2],
-            seyir_type="inici-cikici",
-            seyir_band_min_deg=0,
-            seyir_band_max_deg=12,
-            characteristic_intervals=[1, 3, 1],
-            alteration_hint="1-2 arası küçük ikili (1) ve 2-3 arası artık ikili (3) karakteristik aralıkları",
-            notes="Artık ikili aralığı ve durak çevresine yönelen karar kalıpları belirleyicidir.",
+            seyir_character="İnici-Çıkıcı / Hicaz Dörtlüsü ve Beşlisi",
+            patterns=[lib["Hicaz Dörtlüsü"], lib["Hicaz Beşlisi"], lib["Zengûle Dörtlüsü"], lib["Buselik Dörtlüsü"]],
+            alteration_hint="Artık ikili içeren Hicaz dörtlüsü/beşlisi ve üst/alt eklem dörtlüleri",
+            notes="Seçilen Hicaz makamı için kelime pencerelerindeki dörtlü ve beşli kalıplar sınanır.",
+        ),
+        "Rast": MakamProfile(
+            name="Rast",
+            default_tonic_midi=67,
+            default_tonic_name="Sol4 (Rast)",
+            scale_degrees_semitones=[0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17],
+            seyir_character="Çıkıcı / Rast Beşlisi + Çargâh/Rast Dörtlüsü",
+            patterns=[lib["Rast Beşlisi"], lib["Rast Dörtlüsü"], lib["Çargâh Beşlisi"], lib["Çargâh Dörtlüsü"]],
+            alteration_hint="Rast beşlisi üzerinde Rast veya Çargâh dörtlüsü birleşimi",
+            notes="Seçilen Rast makamı için kelime aralıklarındaki beşli ve dörtlü kalıplar tespit edilir.",
+        ),
+        "Kürdi": MakamProfile(
+            name="Kürdi",
+            default_tonic_midi=69,
+            default_tonic_name="La4 (Dügah)",
+            scale_degrees_semitones=[0, 1, 3, 5, 7, 8, 10, 12, 13, 15, 17],
+            seyir_character="Çıkıcı-İnici / Kürdî Dörtlüsü ve Beşlisi",
+            patterns=[lib["Kürdî Dörtlüsü"], lib["Kürdî Beşlisi"], lib["Buselik Dörtlüsü"]],
+            alteration_hint="1. dereceden itibaren yarım-tam-tam yürüyüşlü Kürdî dörtlüsü/beşlisi",
+            notes="Seçilen Kürdi makamı için kelime pencerelerindeki dörtlü ve beşli yapılar analiz edilir.",
+        ),
+        "Buselik": MakamProfile(
+            name="Buselik",
+            default_tonic_midi=69,
+            default_tonic_name="La4 (Dügah)",
+            scale_degrees_semitones=[0, 2, 3, 5, 7, 9, 11, 12, 14, 15, 17],
+            seyir_character="Çıkıcı / Buselik Beşlisi + Kürdî/Buselik Dörtlüsü",
+            patterns=[lib["Buselik Beşlisi"], lib["Buselik Dörtlüsü"], lib["Kürdî Dörtlüsü"]],
+            alteration_hint="Buselik beşlisi ve üst/alt dörtlü eklemleri",
+            notes="Seçilen Buselik makamı için kelime pencerelerindeki beşli ve dörtlü kalıplar tespit edilir.",
+        ),
+        "Çargâh": MakamProfile(
+            name="Çargâh",
+            default_tonic_midi=60,
+            default_tonic_name="Do4 (Çargâh)",
+            scale_degrees_semitones=[0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17],
+            seyir_character="Çıkıcı / Çargâh Beşlisi + Çargâh Dörtlüsü",
+            patterns=[lib["Çargâh Beşlisi"], lib["Çargâh Dörtlüsü"], lib["Rast Beşlisi"]],
+            alteration_hint="Çargâh beşlisi ve dörtlü kalıpları",
+            notes="Seçilen Çargâh makamı için kelime aralıklarındaki dörtlü ve beşli kalıplar incelenir.",
         ),
     }
 
@@ -200,7 +352,7 @@ def suggest_themes_for_word(word: str, lexicon: Dict[str, ThemeRule]) -> Tuple[L
     matched: List[str] = []
     amb_notes: List[str] = []
     if len(norm) < 2:
-        return ["Otomatik Tema"], amb_notes
+        return ["Eşleşme Yok"], amb_notes
 
     for theme_name, rule in lexicon.items():
         for stem in rule.stems:
@@ -213,15 +365,14 @@ def suggest_themes_for_word(word: str, lexicon: Dict[str, ThemeRule]) -> Tuple[L
                     break
 
     if not matched:
-        return ["Otomatik Tema"], amb_notes
+        return ["Eşleşme Yok"], amb_notes
     return matched, amb_notes
 
 
 def extract_words_from_lyrics(lyrics_text: str) -> List[Tuple[int, int, str]]:
     items: List[Tuple[int, int, str]] = []
     pos = 0
-    lines = lyrics_text.splitlines()
-    for line_idx, line in enumerate(lines, start=1):
+    for line_idx, line in enumerate(lyrics_text.splitlines(), start=1):
         for tok in re.findall(r"[A-Za-zçğıöşüÇĞİÖŞÜâîûÂÎÛ-]+", line):
             clean = tok.strip("-")
             if len(normalize_tr_word(clean)) >= 2:
@@ -230,11 +381,91 @@ def extract_words_from_lyrics(lyrics_text: str) -> List[Tuple[int, int, str]]:
     return items
 
 
+def detect_dortlu_besli(
+    window_notes: List[NoteEvent],
+    makam_profile: MakamProfile,
+    full_library: Dict[str, TetrachordPentachordDef],
+    search_all_library: bool = False,
+) -> Tuple[str, str, int, str]:
+    """
+    Kelime penceresindeki notaların aralık ve ses genişliğine göre
+    seçilen makamın dörtlü/beşli kalıplarını (ve istenirse tüm kütüphaneyi) sınar.
+    """
+    if not window_notes:
+        return "Tespit Edilemedi", "-", 0, "Pencerede nota bulunamadı."
+
+    midis = [int(round(n.pitch_midi)) for n in window_notes]
+    span = max(midis) - min(midis)
+    seq_steps = [abs(midis[i] - midis[i - 1]) for i in range(1, len(midis)) if abs(midis[i] - midis[i - 1]) > 0]
+    unique_sorted = sorted(set(midis))
+    rel_semitones = [p - unique_sorted[0] for p in unique_sorted]
+
+    candidate_patterns = list(full_library.values()) if search_all_library else makam_profile.patterns
+
+    best_pat: Optional[TetrachordPentachordDef] = None
+    best_score = -1.0
+    best_note = ""
+
+    for pat in candidate_patterns:
+        cum_degrees = [0]
+        acc = 0
+        for stp in pat.midi_steps:
+            acc += stp
+            cum_degrees.append(acc)
+
+        span_diff = abs(span - pat.span_semitones)
+        span_score = max(0.0, 1.0 - (span_diff / 5.0))
+
+        if seq_steps:
+            seq_hits = sum(1 for s in seq_steps if s in pat.midi_steps)
+            seq_score = seq_hits / len(seq_steps)
+        else:
+            seq_score = 0.0
+
+        if rel_semitones:
+            deg_hits = sum(1 for d in rel_semitones if any(abs(d - cd) <= 1 for cd in cum_degrees))
+            deg_score = deg_hits / len(rel_semitones)
+        else:
+            deg_score = 0.0
+
+        score = 0.40 * span_score + 0.35 * seq_score + 0.25 * deg_score
+        if score > best_score:
+            best_score = score
+            best_pat = pat
+            best_note = (
+                f"Genişlik: {span} yarım ton (hedef {pat.span_semitones}) | "
+                f"Adımlar: {seq_steps or ['-']} | {pat.tr_interval_hint}"
+            )
+
+    score_pct = int(round(max(0.0, min(1.0, best_score)) * 100))
+
+    if span <= 2 and len(unique_sorted) <= 2:
+        return (
+            f"Dar Aralık ({span} y.t.)",
+            "Kısa Aralık",
+            score_pct,
+            "Dörtlü/beşli sınırına ulaşmayan dar aralık; pencere genişletilerek tekrar bakılabilir.",
+        )
+
+    if best_pat is None:
+        return "Belirgin Kalıp Yok", "-", 0, "Kalıp bulunamadı."
+
+    if score_pct >= 55:
+        return best_pat.name, best_pat.category, score_pct, best_note
+
+    fallback_cat = "Beşli" if span >= 6 else ("Dörtlü" if span >= 4 else "Dar Aralık")
+    return f"Yaklaşık {best_pat.name}", fallback_cat, score_pct, f"Kısmi uyum — {best_note}"
+
+
 def build_word_contour_dataframe(
     lyrics_text: str,
     notes: List[NoteEvent],
+    makam_profile: MakamProfile,
+    full_library: Dict[str, TetrachordPentachordDef],
     lexicon: Dict[str, ThemeRule],
     approved_map: Dict[str, str],
+    window_mode: str = "Genişletilmiş Pencere (±1 Nota)",
+    search_all_library: bool = False,
 ) -> Tuple[pd.DataFrame, List[str]]:
     words = extract_words_from_lyrics(lyrics_text)
     amb_warnings: List[str] = []
@@ -256,20 +487,32 @@ def build_word_contour_dataframe(
         approved_theme = approved_map.get(key, default_theme)
 
         if has_note_lyrics:
-            matched_notes = [
-                n for n in notes
+            matched_indices = [
+                i
+                for i, n in enumerate(notes)
                 if normalize_tr_word(word_str) and normalize_tr_word(word_str) in normalize_tr_word(n.lyric)
             ]
-            if not matched_notes:
+            if not matched_indices:
                 start_i = min(total_notes - 1, int((idx / total_words) * total_notes))
                 end_i = max(start_i + 1, min(total_notes, int(((idx + 1) / total_words) * total_notes)))
-                matched_notes = notes[start_i:end_i] or [notes[-1]]
+                matched_indices = list(range(start_i, end_i))
         else:
             start_i = min(total_notes - 1, int((idx / total_words) * total_notes))
             end_i = max(start_i + 1, min(total_notes, int(((idx + 1) / total_words) * total_notes)))
-            matched_notes = notes[start_i:end_i] or [notes[-1]]
+            matched_indices = list(range(start_i, end_i))
 
-        midis = [n.pitch_midi for n in matched_notes]
+        if window_mode == "Genişletilmiş Pencere (±1 Nota)":
+            first_i = max(0, matched_indices[0] - 1)
+            last_i = min(total_notes - 1, matched_indices[-1] + 1)
+            window_notes = notes[first_i : last_i + 1]
+        elif window_mode == "Geniş Pencere (±2 Nota)":
+            first_i = max(0, matched_indices[0] - 2)
+            last_i = min(total_notes - 1, matched_indices[-1] + 2)
+            window_notes = notes[first_i : last_i + 1]
+        else:
+            window_notes = [notes[i] for i in matched_indices] or [notes[-1]]
+
+        midis = [n.pitch_midi for n in window_notes]
         mean_midi = round(sum(midis) / len(midis), 2)
         min_midi = round(min(midis), 2)
         max_midi = round(max(midis), 2)
@@ -285,20 +528,29 @@ def build_word_contour_dataframe(
         else:
             contour_label = "Durağan / Yatay (→)"
 
+        pat_name, pat_cat, pat_score, pat_note = detect_dortlu_besli(
+            window_notes,
+            makam_profile=makam_profile,
+            full_library=full_library,
+            search_all_library=search_all_library,
+        )
+
         rows.append(
             {
                 "Sıra": word_order,
                 "Satır": line_no,
                 "Kelime": word_str,
-                "Otomatik Öneri": ", ".join(suggested_list),
+                "Sözlük Önerisi": ", ".join(suggested_list),
                 "Onaylanan Tema": approved_theme,
+                "Ezgisel Kontur": contour_label,
+                "Dörtlü / Beşli": pat_name,
+                "Tür": pat_cat,
+                "Uyum (%)": pat_score,
                 "Ortalama MIDI": mean_midi,
-                "En Düşük MIDI": min_midi,
-                "En Yüksek MIDI": max_midi,
                 "Genişlik (Yarım Ton)": span_semitones,
                 "Net Yön Değişimi": net_delta,
-                "Ezgisel Kontur": contour_label,
-                "Eşleşen Notalar": ", ".join(n.pitch_name for n in matched_notes),
+                "Pencere Notaları": ", ".join(n.pitch_name for n in window_notes),
+                "Kalıp Notu": pat_note,
             }
         )
 
@@ -451,254 +703,12 @@ def enrich_notes(notes: List[NoteEvent]) -> List[NoteEvent]:
     return enriched
 
 
-def weighted_pitch_mean(events: List[NoteEvent]) -> float:
-    total_weight = sum(ev.duration * ev.beat_strength for ev in events)
-    if total_weight <= 0:
-        return 0.0
-    weighted_sum = sum(ev.pitch_midi * ev.duration * ev.beat_strength for ev in events)
-    return weighted_sum / total_weight
+st.title("🎵 TürküAnaliz — Seçilen Makama Göre Tematik Kontur ve Dörtlü/Beşli Analizi")
+st.caption("Makam seçimi sizde: tematik kelimelerin ezgisel konturu yanında makamsal dörtlü ve beşli tespiti.")
 
-
-def find_best_tonic_candidate(events: List[NoteEvent], profile: MakamProfile) -> Tuple[float, float]:
-    if not events:
-        return float(profile.default_tonic_midi), 0.0
-
-    last_note = events[-1]
-    tail_start = max(0.0, events[-1].onset + events[-1].duration - 4.0)
-    tail_events = [e for e in events if (e.onset + e.duration) >= tail_start]
-
-    candidate_midis = set()
-    base_pc = int(round(last_note.pitch_midi)) % 12
-    for oct_shift in range(3, 7):
-        candidate_midis.add(float(oct_shift * 12 + base_pc))
-    candidate_midis.add(float(profile.default_tonic_midi))
-    for e in tail_events:
-        candidate_midis.add(float(round(e.pitch_midi)))
-
-    best_tonic = float(profile.default_tonic_midi)
-    best_score = -1.0
-    scale_mod12 = {d % 12 for d in profile.scale_degrees_semitones}
-    total_w = sum(e.duration * e.beat_strength for e in events)
-    tail_w = sum(e.duration * e.beat_strength for e in tail_events)
-
-    for cand in candidate_midis:
-        score = 0.0
-        if abs(last_note.pitch_midi - cand) < 0.6:
-            score += 0.45
-        elif (int(round(last_note.pitch_midi)) % 12) == (int(round(cand)) % 12):
-            score += 0.25
-
-        if tail_w > 0:
-            near_tail_w = sum(
-                e.duration * e.beat_strength for e in tail_events if abs(e.pitch_midi - cand) <= 1.0
-            )
-            score += 0.35 * (near_tail_w / tail_w)
-
-        if total_w > 0:
-            in_scale_w = sum(
-                e.duration * e.beat_strength
-                for e in events
-                if (int(round(e.pitch_midi - cand)) % 12) in scale_mod12
-            )
-            score += 0.20 * (in_scale_w / total_w)
-
-        if score > best_score:
-            best_score = score
-            best_tonic = cand
-
-    return best_tonic, min(1.0, best_score)
-
-
-def transpose_relative_to_tonic(events: List[NoteEvent], tonic_midi: float) -> List[NoteEvent]:
-    return [
-        NoteEvent(
-            pitch_midi=ev.pitch_midi - tonic_midi,
-            pitch_name=ev.pitch_name,
-            onset=ev.onset,
-            duration=ev.duration,
-            beat_strength=ev.beat_strength,
-            interval_from_prev=ev.interval_from_prev,
-            lyric=ev.lyric,
-        )
-        for ev in events
-    ]
-
-
-def score_durak(rel_events: List[NoteEvent], tonic_match_ratio: float) -> float:
-    if not rel_events:
-        return 0.0
-    last_rel = rel_events[-1].pitch_midi
-    exact_end = 1.0 if abs(last_rel) < 0.6 else (0.65 if abs(abs(last_rel) - 12.0) < 0.6 else 0.25)
-    return min(1.0, 0.55 * exact_end + 0.45 * tonic_match_ratio)
-
-
-def score_guclu_ve_asma(rel_events: List[NoteEvent], profile: MakamProfile) -> float:
-    if not rel_events:
-        return 0.0
-    total_w = sum(e.duration * e.beat_strength for e in rel_events)
-    if total_w <= 0:
-        return 0.0
-
-    cutoff_time = rel_events[-1].onset + rel_events[-1].duration
-    body_events = [e for e in rel_events if e.onset <= cutoff_time * 0.75]
-    body_w = sum(e.duration * e.beat_strength for e in body_events) or total_w
-
-    dom_w = sum(
-        e.duration * e.beat_strength
-        for e in body_events
-        if any(abs(round(e.pitch_midi) - d) <= 1 for d in profile.dominant_degrees)
-    )
-    cad_w = sum(
-        e.duration * e.beat_strength
-        for e in rel_events
-        if any(abs(round(e.pitch_midi) - c) <= 1 for c in profile.cadence_degrees)
-    )
-
-    dom_ratio = min(1.0, (dom_w / body_w) * 3.2)
-    cad_ratio = min(1.0, (cad_w / total_w) * 1.6)
-    return 0.65 * dom_ratio + 0.35 * cad_ratio
-
-
-def score_seyir(rel_events: List[NoteEvent], profile: MakamProfile) -> Tuple[float, str]:
-    if len(rel_events) < 3:
-        return 0.5, "belirsiz"
-
-    n = len(rel_events)
-    p1 = rel_events[: max(1, n // 3)]
-    p2 = rel_events[max(1, n // 3) : max(2, (2 * n) // 3)]
-    p3 = rel_events[max(2, (2 * n) // 3) :]
-
-    m1 = weighted_pitch_mean(p1)
-    m2 = weighted_pitch_mean(p2)
-    m3 = weighted_pitch_mean(p3)
-
-    if (m2 - m1 >= 1.5) and (m2 - m3 >= 1.5):
-        detected = "inici-cikici"
-    elif (m1 - m3 >= 2.0) and (m2 <= m1 + 0.5):
-        detected = "inici"
-    elif (m3 - m1 >= 2.0) and (m2 >= m1 - 0.5):
-        detected = "cikici"
-    else:
-        detected = "inici-cikici" if abs(m2 - ((m1 + m3) / 2.0)) >= 1.5 else "cikici"
-
-    type_score = 1.0 if detected == profile.seyir_type else 0.35
-
-    total_w = sum(e.duration * e.beat_strength for e in rel_events)
-    in_band_w = sum(
-        e.duration * e.beat_strength
-        for e in rel_events
-        if (profile.seyir_band_min_deg - 1) <= round(e.pitch_midi) <= (profile.seyir_band_max_deg + 1)
-    )
-    band_score = in_band_w / total_w if total_w > 0 else 0.5
-    return min(1.0, 0.65 * type_score + 0.35 * band_score), detected
-
-
-def score_perde_dagilimi(rel_events: List[NoteEvent], profile: MakamProfile) -> float:
-    if not rel_events:
-        return 0.0
-    total_w = sum(e.duration * e.beat_strength for e in rel_events)
-    if total_w <= 0:
-        return 0.0
-
-    scale_mod12 = {d % 12 for d in profile.scale_degrees_semitones}
-    matched_w = sum(
-        e.duration * e.beat_strength
-        for e in rel_events
-        if (int(round(e.pitch_midi)) % 12) in scale_mod12
-    )
-    return min(1.0, matched_w / total_w)
-
-
-def score_aralik_ve_koma(rel_events: List[NoteEvent], profile: MakamProfile) -> float:
-    if len(rel_events) < 2 or not profile.characteristic_intervals:
-        return 0.5
-
-    steps = [
-        int(round(abs(e.interval_from_prev)))
-        for e in rel_events[1:]
-        if e.interval_from_prev is not None and abs(e.interval_from_prev) >= 0.5
-    ]
-    if not steps:
-        return 0.5
-
-    target_set = set(profile.characteristic_intervals)
-    hits = sum(1 for s in steps if s in target_set)
-    return min(1.0, (hits / max(1, len(steps))) * 2.2)
-
-
-def evaluate_makam_candidates(
-    notes: List[NoteEvent],
-    catalog: Optional[Dict[str, MakamProfile]] = None,
-    declared_makam: Optional[str] = None,
-) -> List[Dict]:
-    if catalog is None:
-        catalog = build_makam_catalog()
-
-    enriched = enrich_notes(notes)
-    results: List[Dict] = []
-
-    for name, profile in catalog.items():
-        tonic_midi, tonic_ratio = find_best_tonic_candidate(enriched, profile)
-        rel_events = transpose_relative_to_tonic(enriched, tonic_midi)
-
-        s_durak = score_durak(rel_events, tonic_ratio)
-        s_guclu = score_guclu_ve_asma(rel_events, profile)
-        s_seyir, detected_seyir = score_seyir(rel_events, profile)
-        s_perde = score_perde_dagilimi(rel_events, profile)
-        s_aralik = score_aralik_ve_koma(rel_events, profile)
-
-        raw_score = (
-            0.30 * s_durak
-            + 0.25 * s_guclu
-            + 0.20 * s_seyir
-            + 0.15 * s_perde
-            + 0.10 * s_aralik
-        )
-
-        penalty = 0.0
-        if s_seyir < 0.45:
-            penalty += 0.06
-        if s_perde < 0.65:
-            penalty += 0.08
-
-        final_score = round(max(0.0, (raw_score - penalty)) * 100.0, 1)
-
-        mismatch_warning = None
-        if (
-            declared_makam
-            and declared_makam != "Belirtilmedi"
-            and declared_makam.strip().lower() != name.lower()
-            and final_score >= 70.0
-        ):
-            mismatch_warning = (
-                f"Seçilen/etiket makamı ({declared_makam}) ile hesaplanan aday ({name}) farklı."
-            )
-
-        results.append(
-            {
-                "Makam": name,
-                "Uyum Puanı": final_score,
-                "Tahmini Durak": f"{midi_to_tr_name(tonic_midi)} (MIDI {round(tonic_midi, 1)})",
-                "Tespit Edilen Seyir": detected_seyir,
-                "Beklenen Seyir": profile.seyir_type,
-                "Durak (%30)": round(s_durak * 100, 1),
-                "Güçlü/Asma (%25)": round(s_guclu * 100, 1),
-                "Seyir (%20)": round(s_seyir * 100, 1),
-                "Perde (%15)": round(s_perde * 100, 1),
-                "Aralık (%10)": round(s_aralik * 100, 1),
-                "Ceza": round(penalty * 100, 1),
-                "Uyarı": mismatch_warning or "-",
-            }
-        )
-
-    results.sort(key=lambda x: x["Uyum Puanı"], reverse=True)
-    return results
-
-
-st.title("🎵 TürküAnaliz — Makam, Seyir ve Tematik Kontur Analizi")
-st.caption("Otomatik tema önerisi + kullanıcı onayı, kelime bazlı ezgisel kontur ve tematik grafikler.")
-
+full_library = build_dortlu_besli_library()
 catalog = build_makam_catalog()
+
 if "theme_lexicon" not in st.session_state:
     st.session_state.theme_lexicon = build_default_theme_lexicon()
 if "approved_themes" not in st.session_state:
@@ -706,19 +716,32 @@ if "approved_themes" not in st.session_state:
 if "lyrics_text" not in st.session_state:
     st.session_state.lyrics_text = sample_lyrics()
 
-theme_options = list(st.session_state.theme_lexicon.keys()) + ["Diğer", "Otomatik Tema"]
+theme_options = list(st.session_state.theme_lexicon.keys()) + ["Diğer", "Eşleşme Yok"]
 
 with st.sidebar:
-    st.header("Müzik ve Makam Ayarları")
+    st.header("1. Makam ve Nota Penceresi")
     uploaded_file = st.file_uploader("MusicXML (.xml / .musicxml) Yükle", type=["xml", "musicxml"])
-    declared_makam = st.selectbox(
-        "Dosya / Repertuvar Makamı (Opsiyonel)",
-        ["Belirtilmedi"] + list(catalog.keys()),
+    selected_makam_name = st.selectbox(
+        "Makam Seçin",
+        options=list(catalog.keys()),
+        index=0,
     )
-    selected_makam = st.selectbox("Detaylı İncelenecek Makam", list(catalog.keys()))
+    window_mode = st.selectbox(
+        "Kelime Nota Penceresi",
+        options=[
+            "Genişletilmiş Pencere (±1 Nota)",
+            "Geniş Pencere (±2 Nota)",
+            "Yalnızca Kelimeye Karşılık Gelen Notalar",
+        ],
+        index=0,
+    )
+    search_all_library = st.checkbox(
+        "Geçkiler için tüm dörtlü/beşli kütüphanesinde de ara",
+        value=False,
+    )
 
     st.divider()
-    st.header("Tematik Sözlük Düzenleyici")
+    st.header("2. Tematik Sözlük Düzenleyici")
     edit_theme = st.selectbox("Düzenlenecek Tema", list(st.session_state.theme_lexicon.keys()))
     current_stems_str = ", ".join(st.session_state.theme_lexicon[edit_theme].stems)
     new_stems_str = st.text_area(
@@ -733,7 +756,7 @@ with st.sidebar:
         st.success(f"{edit_theme} teması güncellendi.")
 
 try:
-    source_label = "Yerleşik Örnek Ezgi (La4 Kararlı / İnci-Çıkıcı)"
+    source_label = "Yerleşik Örnek Ezgi"
     if uploaded_file is not None:
         notes, xml_title = parse_musicxml_bytes(uploaded_file.getvalue())
         source_label = f"Yüklenen Dosya: {uploaded_file.name}" + (f" — {xml_title}" if xml_title else "")
@@ -741,133 +764,179 @@ try:
         notes = sample_melody()
 
     enriched = enrich_notes(notes)
-    ranking = evaluate_makam_candidates(notes, catalog=catalog, declared_makam=declared_makam)
-    top_result = ranking[0]
+    active_profile = catalog[selected_makam_name]
 
-    st.info(f"**Aktif Kaynak:** {source_label} | **Toplam Nota:** {len(enriched)}")
+    st.info(
+        f"**Aktif Kaynak:** {source_label} | **Seçilen Makam:** **{active_profile.name}** "
+        f"({active_profile.default_tonic_name}) | **Toplam Nota:** {len(enriched)}"
+    )
 
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("En Yüksek Aday Makam", top_result["Makam"], f"{top_result['Uyum Puanı']} / 100")
-    c2.metric("İlk Nota / Son Nota", f"{enriched[0].pitch_name} → {enriched[-1].pitch_name}")
-    c3.metric("Tahmini Durak", top_result["Tahmini Durak"])
-    c4.metric("Tespit Edilen Seyir", top_result["Tespit Edilen Seyir"])
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Seçilen Makam", active_profile.name)
+    c2.metric("Referans Durak", active_profile.default_tonic_name)
+    c3.metric("Makam Dörtlü / Beşli Sayısı", str(len(active_profile.patterns)))
 
-    for row in ranking[:2]:
-        if row["Uyarı"] != "-":
-            st.warning(row["Uyarı"])
+    with st.expander(f"{active_profile.name} Makamı — Kullanılan Dörtlü ve Beşli Kalıplar", expanded=False):
+        st.write(f"**Seyir Yapısı:** {active_profile.seyir_character}")
+        st.write(f"**Kuramsal Not:** {active_profile.alteration_hint}")
+        pat_rows = [
+            {
+                "Kalıp Adı": p.name,
+                "Tür": p.category,
+                "Yarım Ton Adımları": " - ".join(str(x) for x in p.midi_steps),
+                "Genişlik (Yarım Ton)": p.span_semitones,
+                "Türk Müziği Aralık Karakteri": p.tr_interval_hint,
+                "Açıklama": p.description,
+            }
+            for p in active_profile.patterns
+        ]
+        st.dataframe(pat_rows, use_container_width=True, hide_index=True)
 
     st.divider()
 
-    tab_makam, tab_tema = st.tabs(["🎼 Makam ve Seyir Analizi", "📝 Tematik Onay & Ezgisel Kontur"])
+    st.subheader("1. Türkü Metni Girişi ve Tematik Onay")
+    lyrics_input = st.text_area(
+        "Türkü Metnini Yazın veya Düzenleyin",
+        value=st.session_state.lyrics_text,
+        height=135,
+    )
+    st.session_state.lyrics_text = lyrics_input
 
-    with tab_makam:
-        st.subheader("Makam Uyum Sıralaması")
-        st.dataframe(ranking, use_container_width=True, hide_index=True)
+    words_list = extract_words_from_lyrics(lyrics_input)
 
-        prof = catalog[selected_makam]
-        st.subheader(f"Kuramsal Profil: {prof.name}")
-        st.write(f"**Varsayılan Durak:** {prof.default_tonic_name} | **Beklenen Seyir:** `{prof.seyir_type}`")
-        st.write(f"**Alterasyon / İpucu:** {prof.alteration_hint}")
-        st.write(f"**Not:** {prof.notes}")
+    col_btn, col_filter = st.columns([1, 2])
+    if col_btn.button("Sözlük Önerilerini Onayla", use_container_width=True):
+        for w_order, _, w_str in words_list:
+            sugg, _ = suggest_themes_for_word(w_str, st.session_state.theme_lexicon)
+            key = f"{w_order}:{normalize_tr_word(w_str)}"
+            st.session_state.approved_themes[key] = sugg[0]
+            st.session_state[f"approve_select_{w_order}_{normalize_tr_word(w_str)}"] = sugg[0]
+        st.rerun()
 
-        with st.expander("Ayrıştırılan Nota Olaylarını Görüntüle"):
-            note_rows = [
-                {
-                    "Sıra": idx + 1,
-                    "Nota": n.pitch_name,
-                    "MIDI": n.pitch_midi,
-                    "Başlangıç": n.onset,
-                    "Süre": n.duration,
-                    "Vuruş Ağırlığı": n.beat_strength,
-                    "Öncekinden Aralık": n.interval_from_prev if n.interval_from_prev is not None else "-",
-                    "Hece/Söz": n.lyric or "-",
-                }
-                for idx, n in enumerate(enriched)
-            ]
-            st.dataframe(note_rows, use_container_width=True, hide_index=True)
+    only_thematic_filter = col_filter.checkbox(
+        "Kontur ve dörtlü/beşli görünümünde yalnızca tematik kelimeleri göster (Eşleşme Yok hariç)",
+        value=False,
+    )
 
-    with tab_tema:
-        st.subheader("1. Türkü Metni Girişi ve Otomatik Tema Onayı")
-        lyrics_input = st.text_area(
-            "Türkü Metnini Yazın veya Düzenleyin",
-            value=st.session_state.lyrics_text,
-            height=140,
-        )
-        st.session_state.lyrics_text = lyrics_input
+    if words_list:
+        grid_cols = st.columns(3)
+        for idx, (w_order, line_no, w_str) in enumerate(words_list):
+            sugg_list, _ = suggest_themes_for_word(w_str, st.session_state.theme_lexicon)
+            auto_pick = sugg_list[0]
+            key = f"{w_order}:{normalize_tr_word(w_str)}"
+            widget_key = f"approve_select_{w_order}_{normalize_tr_word(w_str)}"
+            current_choice = st.session_state.approved_themes.get(key, auto_pick)
+            if widget_key not in st.session_state and current_choice in theme_options:
+                st.session_state[widget_key] = current_choice
 
-        words_list = extract_words_from_lyrics(lyrics_input)
-        st.markdown("**Kelime Bazlı Otomatik Tema Önerisi ve Onay Seçimi**")
+            with grid_cols[idx % 3]:
+                picked = st.selectbox(
+                    f"#{w_order} (S.{line_no}) — **{w_str}** [{auto_pick}]",
+                    options=theme_options,
+                    key=widget_key,
+                )
+                st.session_state.approved_themes[key] = picked
 
-        col_act1, col_act2 = st.columns([1, 2])
-        if col_act1.button("Tüm Otomatik Önerileri Onayla", use_container_width=True):
-            for w_order, _, w_str in words_list:
-                sugg, _ = suggest_themes_for_word(w_str, st.session_state.theme_lexicon)
-                key = f"{w_order}:{normalize_tr_word(w_str)}"
-                st.session_state.approved_themes[key] = sugg[0]
-                st.session_state[f"approve_select_{w_order}_{normalize_tr_word(w_str)}"] = sugg[0]
-            st.rerun()
+    df_contour, amb_warnings = build_word_contour_dataframe(
+        lyrics_input,
+        enriched,
+        makam_profile=active_profile,
+        full_library=full_library,
+        lexicon=st.session_state.theme_lexicon,
+        approved_map=st.session_state.approved_themes,
+        window_mode=window_mode,
+        search_all_library=search_all_library,
+    )
 
-        if words_list:
-            grid_cols = st.columns(3)
-            for idx, (w_order, line_no, w_str) in enumerate(words_list):
-                sugg_list, _ = suggest_themes_for_word(w_str, st.session_state.theme_lexicon)
-                auto_pick = sugg_list[0]
-                key = f"{w_order}:{normalize_tr_word(w_str)}"
-                widget_key = f"approve_select_{w_order}_{normalize_tr_word(w_str)}"
-                current_choice = st.session_state.approved_themes.get(key, auto_pick)
-                if widget_key not in st.session_state and current_choice in theme_options:
-                    st.session_state[widget_key] = current_choice
+    if amb_warnings:
+        for warn in amb_warnings:
+            st.caption(f"⚠️ {warn}")
 
-                with grid_cols[idx % 3]:
-                    picked = st.selectbox(
-                        f"#{w_order} (S.{line_no}) — **{w_str}** [Öneri: {auto_pick}]",
-                        options=theme_options,
-                        key=widget_key,
-                    )
-                    st.session_state.approved_themes[key] = picked
+    st.divider()
+    st.subheader(f"2. Ezgisel Kontur ve {active_profile.name} Dörtlü / Beşli Tespiti")
 
-        df_contour, amb_warnings = build_word_contour_dataframe(
-            lyrics_input,
-            enriched,
-            st.session_state.theme_lexicon,
-            st.session_state.approved_themes,
-        )
+    if not df_contour.empty:
+        view_df = df_contour.copy()
+        if only_thematic_filter:
+            view_df = view_df[view_df["Onaylanan Tema"] != "Eşleşme Yok"].reset_index(drop=True)
 
-        if amb_warnings:
-            for warn in amb_warnings:
-                st.caption(f"⚠️ {warn}")
+        if view_df.empty:
+            st.info("Filtre kriterine uyan tematik kelime bulunamadı. Filtreyi kapatıp tüm kelimeleri görebilirsiniz.")
+        else:
+            left_col, right_col = st.columns([1.3, 1.05])
 
-        st.divider()
-        st.subheader("2. Kelimelere Ait Ezgisel Kontur Tablosu ve Grafikleri")
+            with left_col:
+                st.markdown("**Tematik Kelime Ezgisel Konturu**")
+                contour_cols = [
+                    "Sıra",
+                    "Satır",
+                    "Kelime",
+                    "Onaylanan Tema",
+                    "Ezgisel Kontur",
+                    "Ortalama MIDI",
+                    "Net Yön Değişimi",
+                    "Pencere Notaları",
+                ]
+                st.dataframe(view_df[contour_cols], use_container_width=True, hide_index=True)
 
-        if not df_contour.empty:
-            st.dataframe(df_contour, use_container_width=True, hide_index=True)
+            with right_col:
+                st.markdown(f"**{active_profile.name} — Dörtlü / Beşli Tespiti**")
+                pattern_cols = [
+                    "Kelime",
+                    "Onaylanan Tema",
+                    "Dörtlü / Beşli",
+                    "Tür",
+                    "Uyum (%)",
+                    "Genişlik (Yarım Ton)",
+                ]
+                st.dataframe(view_df[pattern_cols], use_container_width=True, hide_index=True)
+
+            with st.expander("Tespit Edilen Dörtlü / Beşli Kalıp Ayrıntıları"):
+                st.dataframe(
+                    view_df[["Kelime", "Onaylanan Tema", "Dörtlü / Beşli", "Pencere Notaları", "Kalıp Notu"]],
+                    use_container_width=True,
+                    hide_index=True,
+                )
 
             g1, g2 = st.columns(2)
             with g1:
                 st.markdown("**Kelime Sırasına Göre Ezgisel Kontur (Ortalama MIDI)**")
-                contour_chart_df = df_contour.set_index("Kelime")[["Ortalama MIDI", "En Düşük MIDI", "En Yüksek MIDI"]]
-                st.line_chart(contour_chart_df, use_container_width=True)
+                chart_df = view_df.set_index("Kelime")[["Ortalama MIDI", "Genişlik (Yarım Ton)"]]
+                st.line_chart(chart_df, use_container_width=True)
 
             with g2:
-                st.markdown("**Onaylanan Temalara Göre Ortalama MIDI / Kontur Genişliği**")
-                theme_agg = (
-                    df_contour.groupby("Onaylanan Tema", as_index=False)
+                st.markdown("**Temalara Göre Ortalama MIDI ve Dörtlü/Beşli Uyumu (%)**")
+                theme_summary = (
+                    view_df.groupby("Onaylanan Tema", as_index=False)
                     .agg(
                         Kelime_Sayisi=("Kelime", "count"),
                         Ortalama_MIDI=("Ortalama MIDI", "mean"),
-                        Ortalama_Genislik=("Genişlik (Yarım Ton)", "mean"),
+                        Ortalama_Uyum=("Uyum (%)", "mean"),
                     )
                     .round(2)
                 )
-                if not theme_agg.empty:
-                    st.bar_chart(
-                        theme_agg.set_index("Onaylanan Tema")[["Ortalama_MIDI", "Ortalama_Genislik"]],
-                        use_container_width=True,
-                    )
-                    st.dataframe(theme_agg, use_container_width=True, hide_index=True)
-        else:
-            st.info("Analiz edilecek en az iki harfli bir kelime girin.")
+                st.bar_chart(
+                    theme_summary.set_index("Onaylanan Tema")[["Ortalama_MIDI", "Ortalama_Uyum"]],
+                    use_container_width=True,
+                )
+                st.dataframe(theme_summary, use_container_width=True, hide_index=True)
+    else:
+        st.info("Analiz edilecek en az iki harfli bir kelime girin.")
+
+    with st.expander("Ayrıştırılan Nota Olaylarını Görüntüle"):
+        note_rows = [
+            {
+                "Sıra": idx + 1,
+                "Nota": n.pitch_name,
+                "MIDI": n.pitch_midi,
+                "Başlangıç": n.onset,
+                "Süre": n.duration,
+                "Öncekinden Aralık": n.interval_from_prev if n.interval_from_prev is not None else "-",
+                "Hece/Söz": n.lyric or "-",
+            }
+            for idx, n in enumerate(enriched)
+        ]
+        st.dataframe(note_rows, use_container_width=True, hide_index=True)
 
 except Exception as exc:
     st.error("Analiz sırasında bir hata oluştu:")

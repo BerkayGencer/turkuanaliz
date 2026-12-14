@@ -7,9 +7,6 @@ from typing import Dict, List, Optional, Tuple
 
 import streamlit as st
 
-# ---------------------------------------------------------------------------
-# 1. SAYFA AYARLARI (HER ZAMAN EN ÜSTTE)
-# ---------------------------------------------------------------------------
 st.set_page_config(
     page_title="TürküAnaliz — Makam, Seyir ve Tematik Analiz",
     page_icon="🎵",
@@ -17,12 +14,8 @@ st.set_page_config(
 )
 
 
-# ---------------------------------------------------------------------------
-# 2. VERİ YAPILARI, MAKAM KATALOĞU VE TEMATİK SÖZLÜK
-# ---------------------------------------------------------------------------
 @dataclass
 class NoteEvent:
-    """Tek bir nota veya ses olayını temsil eder."""
     pitch_midi: float
     pitch_name: str
     onset: float
@@ -33,7 +26,6 @@ class NoteEvent:
 
 @dataclass
 class MakamProfile:
-    """Arel-Ezgi-Uzdilek yaklaşımı ve seyir kurallarına göre makam tanımı."""
     name: str
     default_tonic_midi: int
     default_tonic_name: str
@@ -41,7 +33,7 @@ class MakamProfile:
     dominant_degrees: List[int]
     cadence_degrees: List[int]
     leading_tone_degrees: List[int]
-    seyir_type: str               # "cikici" | "inici" | "inici-cikici"
+    seyir_type: str
     seyir_band_min_deg: int
     seyir_band_max_deg: int
     characteristic_intervals: List[int]
@@ -51,7 +43,6 @@ class MakamProfile:
 
 @dataclass
 class ThemeRule:
-    """Bir tema için kök/gövde sözcükler ve çok anlamlılık notları."""
     theme_name: str
     stems: List[str]
     ambiguity_notes: Dict[str, str] = field(default_factory=dict)
@@ -62,7 +53,6 @@ STEP_TO_SEMITONE = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 
 
 def midi_to_tr_name(midi_val: float) -> str:
-    """MIDI numarasını (ör. 69 -> La4) Türkçe nota adına çevirir."""
     m_int = int(round(midi_val))
     octave = (m_int // 12) - 1
     pc = m_int % 12
@@ -70,7 +60,6 @@ def midi_to_tr_name(midi_val: float) -> str:
 
 
 def build_makam_catalog() -> Dict[str, MakamProfile]:
-    """Uşşak, Beyati, Hüseyni ve Hicaz makamları için kuramsal katalog."""
     return {
         "Uşşak": MakamProfile(
             name="Uşşak",
@@ -136,7 +125,6 @@ def build_makam_catalog() -> Dict[str, MakamProfile]:
 
 
 def build_default_theme_lexicon() -> Dict[str, ThemeRule]:
-    """Türkü metinleri için varsayılan tematik sınıflandırma sözlüğü."""
     return {
         "Sevgi / Aşk": ThemeRule(
             theme_name="Sevgi / Aşk",
@@ -170,18 +158,13 @@ def build_default_theme_lexicon() -> Dict[str, ThemeRule]:
     }
 
 
-# ---------------------------------------------------------------------------
-# 3. TÜRKÇE METİN NORMALİZASYONU VE TEMATİK ANALİZ MOTORU
-# ---------------------------------------------------------------------------
 def normalize_tr_word(token: str) -> str:
-    """Türkçe sözcüğü küçük harfe çevirip temel noktalama/şapka uyumu sağlar."""
     w = token.strip().lower()
     w = re.sub(r"[^a-zçğıöşüâîû0-9'-]", "", w)
     return w
 
 
 def stem_variants(stem: str) -> List[str]:
-    """Kök/gövde için temel ünlü düşmesi ve ünsüz yumuşaması varyantlarını üretir."""
     s = normalize_tr_word(stem)
     if not s:
         return []
@@ -203,7 +186,6 @@ def classify_lyrics_themes(
     lyrics_text: str,
     lexicon: Dict[str, ThemeRule],
 ) -> Tuple[List[Dict], List[Dict], List[str]]:
-    """Türkü metnini sözcük düzeyinde tarayarak tema özeti ve kayıtları üretir."""
     lines = [ln.strip() for ln in lyrics_text.splitlines() if ln.strip()]
     theme_hits: Dict[str, List[str]] = {t: [] for t in lexicon}
     theme_hits["Otomatik Tema"] = []
@@ -263,11 +245,7 @@ def classify_lyrics_themes(
     return summary_rows, token_records, ambiguity_warnings
 
 
-# ---------------------------------------------------------------------------
-# 4. MUSICXML AYRIŞTIRICI VE ÖRNEK VERİ
-# ---------------------------------------------------------------------------
 def parse_musicxml_bytes(xml_bytes: bytes) -> Tuple[List[NoteEvent], Optional[str]]:
-    """MusicXML içeriğinden ilk part/ses kanalındaki notaları NoteEvent listesine çevirir."""
     root = ET.fromstring(xml_bytes)
 
     work_title_el = root.find(".//work/work-title")
@@ -359,7 +337,6 @@ def parse_musicxml_bytes(xml_bytes: bytes) -> Tuple[List[NoteEvent], Optional[st
 
 
 def sample_melody() -> List[NoteEvent]:
-    """Varsayılan test ezgisi."""
     raw = [
         (76, "Mi5", 0.0, 1.0, 1.5),
         (74, "Re5", 1.0, 1.0, 1.0),
@@ -377,7 +354,6 @@ def sample_melody() -> List[NoteEvent]:
 
 
 def sample_lyrics() -> str:
-    """Örnek türkü metni."""
     return (
         "Gesi bağlarında dolanıyorum\n"
         "Yitirdim yârimi aranıyorum\n"
@@ -386,7 +362,252 @@ def sample_lyrics() -> str:
     )
 
 
-# ---------------------------------------------------------------------------
-# 5. MAKAM VE SEYİR ANALİZ MOTORU
-# ---------------------------------------------------------------------------
-def enrich_notes(notes: List[NoteEvent]) -> List[NoteEvent
+def enrich_notes(notes: List[NoteEvent]) -> List[NoteEvent]:
+    enriched: List[NoteEvent] = []
+    prev_midi: Optional[float] = None
+    for n in notes:
+        interval = None if prev_midi is None else round(n.pitch_midi - prev_midi, 2)
+        enriched.append(
+            NoteEvent(
+                pitch_midi=n.pitch_midi,
+                pitch_name=n.pitch_name or midi_to_tr_name(n.pitch_midi),
+                onset=n.onset,
+                duration=max(0.01, n.duration),
+                beat_strength=max(0.1, n.beat_strength),
+                interval_from_prev=interval,
+            )
+        )
+        prev_midi = n.pitch_midi
+    return enriched
+
+
+def weighted_pitch_mean(events: List[NoteEvent]) -> float:
+    total_weight = sum(ev.duration * ev.beat_strength for ev in events)
+    if total_weight <= 0:
+        return 0.0
+    weighted_sum = sum(ev.pitch_midi * ev.duration * ev.beat_strength for ev in events)
+    return weighted_sum / total_weight
+
+
+def find_best_tonic_candidate(events: List[NoteEvent], profile: MakamProfile) -> Tuple[float, float]:
+    if not events:
+        return float(profile.default_tonic_midi), 0.0
+
+    last_note = events[-1]
+    tail_start = max(0.0, events[-1].onset + events[-1].duration - 4.0)
+    tail_events = [e for e in events if (e.onset + e.duration) >= tail_start]
+
+    candidate_midis = set()
+    base_pc = int(round(last_note.pitch_midi)) % 12
+    for oct_shift in range(3, 7):
+        candidate_midis.add(float(oct_shift * 12 + base_pc))
+    candidate_midis.add(float(profile.default_tonic_midi))
+    for e in tail_events:
+        candidate_midis.add(float(round(e.pitch_midi)))
+
+    best_tonic = float(profile.default_tonic_midi)
+    best_score = -1.0
+    scale_mod12 = {d % 12 for d in profile.scale_degrees_semitones}
+    total_w = sum(e.duration * e.beat_strength for e in events)
+    tail_w = sum(e.duration * e.beat_strength for e in tail_events)
+
+    for cand in candidate_midis:
+        score = 0.0
+        if abs(last_note.pitch_midi - cand) < 0.6:
+            score += 0.45
+        elif (int(round(last_note.pitch_midi)) % 12) == (int(round(cand)) % 12):
+            score += 0.25
+
+        if tail_w > 0:
+            near_tail_w = sum(
+                e.duration * e.beat_strength for e in tail_events if abs(e.pitch_midi - cand) <= 1.0
+            )
+            score += 0.35 * (near_tail_w / tail_w)
+
+        if total_w > 0:
+            in_scale_w = sum(
+                e.duration * e.beat_strength
+                for e in events
+                if (int(round(e.pitch_midi - cand)) % 12) in scale_mod12
+            )
+            score += 0.20 * (in_scale_w / total_w)
+
+        if score > best_score:
+            best_score = score
+            best_tonic = cand
+
+    return best_tonic, min(1.0, best_score)
+
+
+def transpose_relative_to_tonic(events: List[NoteEvent], tonic_midi: float) -> List[NoteEvent]:
+    return [
+        NoteEvent(
+            pitch_midi=ev.pitch_midi - tonic_midi,
+            pitch_name=ev.pitch_name,
+            onset=ev.onset,
+            duration=ev.duration,
+            beat_strength=ev.beat_strength,
+            interval_from_prev=ev.interval_from_prev,
+        )
+        for ev in events
+    ]
+
+
+def score_durak(rel_events: List[NoteEvent], tonic_match_ratio: float) -> float:
+    if not rel_events:
+        return 0.0
+    last_rel = rel_events[-1].pitch_midi
+    exact_end = 1.0 if abs(last_rel) < 0.6 else (0.65 if abs(abs(last_rel) - 12.0) < 0.6 else 0.25)
+    return min(1.0, 0.55 * exact_end + 0.45 * tonic_match_ratio)
+
+
+def score_guclu_ve_asma(rel_events: List[NoteEvent], profile: MakamProfile) -> float:
+    if not rel_events:
+        return 0.0
+    total_w = sum(e.duration * e.beat_strength for e in rel_events)
+    if total_w <= 0:
+        return 0.0
+
+    cutoff_time = rel_events[-1].onset + rel_events[-1].duration
+    body_events = [e for e in rel_events if e.onset <= cutoff_time * 0.75]
+    body_w = sum(e.duration * e.beat_strength for e in body_events) or total_w
+
+    dom_w = sum(
+        e.duration * e.beat_strength
+        for e in body_events
+        if any(abs(round(e.pitch_midi) - d) <= 1 for d in profile.dominant_degrees)
+    )
+    cad_w = sum(
+        e.duration * e.beat_strength
+        for e in rel_events
+        if any(abs(round(e.pitch_midi) - c) <= 1 for c in profile.cadence_degrees)
+    )
+
+    dom_ratio = min(1.0, (dom_w / body_w) * 3.2)
+    cad_ratio = min(1.0, (cad_w / total_w) * 1.6)
+    return 0.65 * dom_ratio + 0.35 * cad_ratio
+
+
+def score_seyir(rel_events: List[NoteEvent], profile: MakamProfile) -> Tuple[float, str]:
+    if len(rel_events) < 3:
+        return 0.5, "belirsiz"
+
+    n = len(rel_events)
+    p1 = rel_events[: max(1, n // 3)]
+    p2 = rel_events[max(1, n // 3) : max(2, (2 * n) // 3)]
+    p3 = rel_events[max(2, (2 * n) // 3) :]
+
+    m1 = weighted_pitch_mean(p1)
+    m2 = weighted_pitch_mean(p2)
+    m3 = weighted_pitch_mean(p3)
+
+    if (m2 - m1 >= 1.5) and (m2 - m3 >= 1.5):
+        detected = "inici-cikici"
+    elif (m1 - m3 >= 2.0) and (m2 <= m1 + 0.5):
+        detected = "inici"
+    elif (m3 - m1 >= 2.0) and (m2 >= m1 - 0.5):
+        detected = "cikici"
+    else:
+        detected = "inici-cikici" if abs(m2 - ((m1 + m3) / 2.0)) >= 1.5 else "cikici"
+
+    type_score = 1.0 if detected == profile.seyir_type else 0.35
+
+    total_w = sum(e.duration * e.beat_strength for e in rel_events)
+    in_band_w = sum(
+        e.duration * e.beat_strength
+        for e in rel_events
+        if (profile.seyir_band_min_deg - 1) <= round(e.pitch_midi) <= (profile.seyir_band_max_deg + 1)
+    )
+    band_score = in_band_w / total_w if total_w > 0 else 0.5
+    return min(1.0, 0.65 * type_score + 0.35 * band_score), detected
+
+
+def score_perde_dagilimi(rel_events: List[NoteEvent], profile: MakamProfile) -> float:
+    if not rel_events:
+        return 0.0
+    total_w = sum(e.duration * e.beat_strength for e in rel_events)
+    if total_w <= 0:
+        return 0.0
+
+    scale_mod12 = {d % 12 for d in profile.scale_degrees_semitones}
+    matched_w = sum(
+        e.duration * e.beat_strength
+        for e in rel_events
+        if (int(round(e.pitch_midi)) % 12) in scale_mod12
+    )
+    return min(1.0, matched_w / total_w)
+
+
+def score_aralik_ve_koma(rel_events: List[NoteEvent], profile: MakamProfile) -> float:
+    if len(rel_events) < 2 or not profile.characteristic_intervals:
+        return 0.5
+
+    steps = [
+        int(round(abs(e.interval_from_prev)))
+        for e in rel_events[1:]
+        if e.interval_from_prev is not None and abs(e.interval_from_prev) >= 0.5
+    ]
+    if not steps:
+        return 0.5
+
+    target_set = set(profile.characteristic_intervals)
+    hits = sum(1 for s in steps if s in target_set)
+    return min(1.0, (hits / max(1, len(steps))) * 2.2)
+
+
+def evaluate_makam_candidates(
+    notes: List[NoteEvent],
+    catalog: Optional[Dict[str, MakamProfile]] = None,
+    declared_makam: Optional[str] = None,
+) -> List[Dict]:
+    if catalog is None:
+        catalog = build_makam_catalog()
+
+    enriched = enrich_notes(notes)
+    results: List[Dict] = []
+
+    for name, profile in catalog.items():
+        tonic_midi, tonic_ratio = find_best_tonic_candidate(enriched, profile)
+        rel_events = transpose_relative_to_tonic(enriched, tonic_midi)
+
+        s_durak = score_durak(rel_events, tonic_ratio)
+        s_guclu = score_guclu_ve_asma(rel_events, profile)
+        s_seyir, detected_seyir = score_seyir(rel_events, profile)
+        s_perde = score_perde_dagilimi(rel_events, profile)
+        s_aralik = score_aralik_ve_koma(rel_events, profile)
+
+        raw_score = (
+            0.30 * s_durak
+            + 0.25 * s_guclu
+            + 0.20 * s_seyir
+            + 0.15 * s_perde
+            + 0.10 * s_aralik
+        )
+
+        penalty = 0.0
+        if s_seyir < 0.45:
+            penalty += 0.06
+        if s_perde < 0.65:
+            penalty += 0.08
+
+        final_score = round(max(0.0, (raw_score - penalty)) * 100.0, 1)
+
+        mismatch_warning = None
+        if (
+            declared_makam
+            and declared_makam != "Belirtilmedi"
+            and declared_makam.strip().lower() != name.lower()
+            and final_score >= 70.0
+        ):
+            mismatch_warning = (
+                f"Seçilen/etiket makamı ({declared_makam}) ile hesaplanan aday ({name}) farklı."
+            )
+
+        results.append(
+            {
+                "Makam": name,
+                "Uyum Puanı": final_score,
+                "Tahmini Durak": f"{midi_to_tr_name(tonic_midi)} (MIDI {round(tonic_midi, 1)})",
+                "Tespit Edilen Seyir": detected_seyir,
+                "Beklenen Seyir": profile.seyir_type,
+                "Durak (%30)": round(s_durak * 100,

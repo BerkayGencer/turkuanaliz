@@ -53,6 +53,13 @@ def canonical_note_key(note: str) -> str:
     return re.sub(r"\s+", "", s[0].upper() + s[1:])
 
 
+def note_pitch_class(note: str) -> str:
+    """Oktav numarası olmadan temel perde sınıfını döndürür (örn. 'La4' -> 'La', 'Sol3' -> 'Sol')."""
+    ck = canonical_note_key(note)
+    m = re.match(r"^([A-Za-z]+)", ck)
+    return m.group(1).capitalize() if m else ck
+
+
 def note_to_midi_approx(note: str) -> float:
     s = canonical_note_key(note).upper()
     m = re.fullmatch(r"([A-ZÇĞİÖŞÜ]+[#B]?)(-?\d+)([A-Z0-9#B]*)", s)
@@ -198,7 +205,7 @@ MAKAM_PROFILES = {
 # ------------------------------------------------------------
 # 4. MusicXML Ayrıştırıcı ve Makam Tespit Motoru
 # ------------------------------------------------------------
-def parse_musicxml_full(uploaded_file) -> tuple[pd.DataFrame, dict]:
+def parse_musicxml_full(uploaded_file, merge_syllables: bool = True) -> tuple[pd.DataFrame, dict]:
     """MusicXML/MXL dosyasından nota-hece-sözcük-ölçü tablosu ve makam ipuçlarını çıkarır."""
     raw = uploaded_file.getvalue()
     if uploaded_file.name.lower().endswith(".mxl"):
@@ -215,7 +222,6 @@ def parse_musicxml_full(uploaded_file) -> tuple[pd.DataFrame, dict]:
 
     root = ET.fromstring(xml_bytes)
 
-    # Eser künyesi varsa oku
     work_title = ""
     title_el = root.find(".//work/work-title") or root.find(".//movement-title")
     if title_el is not None and title_el.text:
@@ -233,8 +239,8 @@ def parse_musicxml_full(uploaded_file) -> tuple[pd.DataFrame, dict]:
     measure_end_notes: list[str] = []
     current_word = ""
     word_seq = 0
-    word_occurrence_map: dict[str, int] = {}
     pending_syllable_parts: list[str] = []
+    has_explicit_syllabic_chain = False
     event_idx = 0
 
     measures = root.findall(".//measure")
@@ -285,30 +291,25 @@ def parse_musicxml_full(uploaded_file) -> tuple[pd.DataFrame, dict]:
                     dur_beats = 1.0
 
             lyric_el = note_el.find("./lyric")
-            is_word_start = False
             if lyric_el is not None:
                 syllabic_el = lyric_el.find("./syllabic")
                 text_el = lyric_el.find("./text")
                 syl_text = (text_el.text or "").strip() if text_el is not None else ""
-                syl_type = (syllabic_el.text or "").strip().lower() if syllabic_el is not None else "single"
+                syl_type = (syllabic_el.text or "").strip().lower() if syllabic_el is not None else ""
 
-                if syl_type in ("begin", "single"):
-                    is_word_start = True
+                if syl_type == "begin":
+                    has_explicit_syllabic_chain = True
                     word_seq += 1
-                    if syl_type == "single":
-                        current_word = syl_text if syl_text else f"sozcuk_{word_seq}"
-                        pending_syllable_parts = []
-                    else:
-                        pending_syllable_parts = [syl_text] if syl_text else []
-                        current_word = f"sozcuk_{word_seq}"
+                    pending_syllable_parts = [syl_text] if syl_text else []
+                    current_word = syl_text if syl_text else f"sozcuk_{word_seq}"
                     syl_label = syl_text if syl_text else "~"
                 elif syl_type in ("middle", "end"):
+                    has_explicit_syllabic_chain = True
                     if syl_text:
                         pending_syllable_parts.append(syl_text)
                     syl_label = syl_text if syl_text else "~"
                     if syl_type == "end" and pending_syllable_parts:
                         resolved_w = "".join(pending_syllable_parts)
-                        # Önceki hecelerin sözcük adını güncel sözcükle tamamla
                         target_seq = word_seq
                         for prev_r in reversed(rows):
                             if prev_r["_word_seq"] == target_seq:
@@ -317,25 +318,60 @@ def parse_musicxml_full(uploaded_file) -> tuple[pd.DataFrame, dict]:
                                 break
                         current_word = resolved_w
                         pending_syllable_parts = []
-                else:
-                    if syl_text:
-                        is_word_start = True
-                        word_seq += 1
-                        current_word = syl_text
+                elif syl_type == "single":
+                    word_seq += 1
+                    pending_syllable_parts = []
+                    current_word = syl_text if syl_text else f"sozcuk_{word_seq}"
                     syl_label = syl_text if syl_text else "~"
+                else:
+                    # <syllabic> etiketi yoksa: merge_syllables açıksa ardışık heceleri birleştirir
+                    if syl_text:
+                        cleaned_syl = re.sub(r"[-_]+$", "", syl_text).strip()
+                        ends_with_hyphen = syl_text.endswith("-") or syl_text.endswith("_")
+                        if merge_syllables and current_word and not has_explicit_syllabic_chain:
+                            # Önceki parça tireyle bitiyorsa veya kısa hece parçasıysa birleştir
+                            prev_ends_hyphen = rows and str(rows[-1].get("_raw_syl_text", "")).endswith(("-", "_"))
+                            is_short_fragment = len(normalize_text(cleaned_syl)) <= 3 and len(normalize_text(current_word)) <= 8
+                            if prev_ends_hyphen or is_short_fragment:
+                                merged = normalize_text(current_word)
+                                if not merged.isupper() or len(cleaned_syl) <= 3:
+                                    prev_clean = re.sub(r"[-_]+$", "", str(rows[-1].get("_raw_syl_text", "") or current_word))
+                                    new_word = prev_clean + cleaned_syl
+                                    target_seq = word_seq
+                                    for prev_r in reversed(rows):
+                                        if prev_r["_word_seq"] == target_seq:
+                                            prev_r["word"] = new_word
+                                        else:
+                                            break
+                                    current_word = new_word
+                                else:
+                                    word_seq += 1
+                                    current_word = cleaned_syl
+                            else:
+                                word_seq += 1
+                                current_word = cleaned_syl
+                        else:
+                            word_seq += 1
+                            current_word = cleaned_syl if cleaned_syl else f"sozcuk_{word_seq}"
+                        syl_label = cleaned_syl if cleaned_syl else "~"
+                    else:
+                        syl_label = "~"
             else:
-                # Sözsüz uzatma / eşlik notası: mevcut sözcüğe "~" hece olarak bağlanır
                 if not current_word:
                     word_seq = max(word_seq, 1)
                     current_word = f"sozcuk_{word_seq}"
                 syl_label = "~"
+
+            raw_syl_attr = ""
+            if lyric_el is not None and lyric_el.find("./text") is not None and lyric_el.find("./text").text:
+                raw_syl_attr = lyric_el.find("./text").text.strip()
 
             event_idx += 1
             rows.append({
                 "event_idx": event_idx,
                 "measure": m_num_attr,
                 "_word_seq": word_seq,
-                "_is_word_start": is_word_start,
+                "_raw_syl_text": raw_syl_attr,
                 "word": current_word,
                 "syllable": syl_label,
                 "note": note_str,
@@ -356,12 +392,9 @@ def parse_musicxml_full(uploaded_file) -> tuple[pd.DataFrame, dict]:
     occurrences = []
     for _, r in df.iterrows():
         key = (normalize_text(r["word"]), int(r["_word_seq"]))
-        # Aynı _word_seq aynı geçişi ifade eder
         if key not in occ_counter:
             nw = normalize_text(r["word"])
-            prev_same_word_seqs = {
-                k[1] for k in occ_counter if k[0] == nw
-            }
+            prev_same_word_seqs = {k[1] for k in occ_counter if k[0] == nw}
             occ_counter[key] = len(prev_same_word_seqs) + 1
         occurrences.append(occ_counter[key])
     df["occurrence"] = occurrences
@@ -375,7 +408,6 @@ def parse_musicxml_full(uploaded_file) -> tuple[pd.DataFrame, dict]:
     peak_note = df.loc[df["midi_approx"].idxmax(), "note"]
     lowest_note = df.loc[df["midi_approx"].idxmin(), "note"]
 
-    # Güçlü adayı: karar/son notadan farklı, süre yoğunluğu yüksek veya ölçü bitişlerinde öne çıkan perde
     end_counts: dict[str, float] = {}
     for mn in measure_end_notes[:-1]:
         end_counts[mn] = end_counts.get(mn, 0.0) + 1.0
@@ -383,12 +415,11 @@ def parse_musicxml_full(uploaded_file) -> tuple[pd.DataFrame, dict]:
     strong_candidates = [
         (n, dur + end_counts.get(n, 0.0) * 1.5)
         for n, dur in dur_by_note.items()
-        if n != final_note
+        if note_pitch_class(n) != note_pitch_class(final_note)
     ]
     strong_candidates.sort(key=lambda x: x[1], reverse=True)
     guclu_note = strong_candidates[0][0] if strong_candidates else (sorted_by_dur[1][0] if len(sorted_by_dur) > 1 else final_note)
 
-    # Seyir yönü: ilk %25, orta %50, son %25 ortalama MIDI karşılaştırması
     n_total = len(df)
     q1 = df.iloc[: max(1, n_total // 4)]["midi_approx"].mean()
     q_mid = df.iloc[max(1, n_total // 4) : max(2, (3 * n_total) // 4)]["midi_approx"].mean()
@@ -420,12 +451,19 @@ def parse_musicxml_full(uploaded_file) -> tuple[pd.DataFrame, dict]:
 
 
 def detect_makam_from_xml(meta: dict) -> tuple[str, list[dict]]:
-    """Durak, güçlü, seyir ve perde süre örtüşmesine göre makam puanlaması yapar."""
+    """Oktavdan bağımsız durak, güçlü, seyir ve perde sınıfı örtüşmesine göre makam puanlar."""
     final_n = canonical_note_key(meta["final_note"])
     guclu_n = canonical_note_key(meta["guclu_note"])
+    final_pc = note_pitch_class(final_n)
+    guclu_pc = note_pitch_class(guclu_n)
     seyir_t = meta["seyir_tipi"]
     dur_map = meta["dur_by_note"]
     total_dur = max(sum(dur_map.values()), 1e-6)
+
+    pc_dur_map: dict[str, float] = {}
+    for n, dur in dur_map.items():
+        pc = note_pitch_class(n)
+        pc_dur_map[pc] = pc_dur_map.get(pc, 0.0) + dur
 
     scored = []
     for m_name, prof in MAKAM_PROFILES.items():
@@ -434,23 +472,28 @@ def detect_makam_from_xml(meta: dict) -> tuple[str, list[dict]]:
 
         p_durak = canonical_note_key(prof["durak"])
         p_guclu = canonical_note_key(prof["guclu"])
-        p_scale_set = {canonical_note_key(x) for x in prof["scale"]}
+        p_durak_pc = note_pitch_class(p_durak)
+        p_guclu_pc = note_pitch_class(p_guclu)
+        p_scale_pcs = {note_pitch_class(x) for x in prof["scale"]}
 
-        # 1. Durak / karar uyumu (en yüksek ağırlık)
+        # 1. Durak / karar uyumu (oktav bağımsız perde sınıfı + tam nota bonusu)
         if final_n == p_durak:
-            score += 40.0
-            reasons.append(f"Karar/son nota ({final_n}) uyumlu")
-        elif abs(note_to_midi_approx(final_n) - note_to_midi_approx(p_durak)) <= 1.0:
-            score += 18.0
-            reasons.append(f"Karar perdesine yakın ({final_n} ≈ {p_durak})")
+            score += 42.0
+            reasons.append(f"Karar perdesi birebir uyumlu ({final_n})")
+        elif final_pc == p_durak_pc:
+            score += 36.0
+            reasons.append(f"Karar perdesi uyumlu ({final_pc} ≈ {p_durak_pc})")
 
-        # 2. Güçlü / yoğunluk perdesi uyumu
+        # 2. Güçlü / yoğunluk perdesi uyumu (oktav bağımsız)
         if guclu_n == p_guclu:
-            score += 25.0
-            reasons.append(f"Güçlü/ağırlık perdesi ({guclu_n}) uyumlu")
-        elif p_guclu in dur_map and dur_map[p_guclu] / total_dur >= 0.12:
-            score += 15.0
-            reasons.append(f"Makam güçlüsü ({p_guclu}) eserde belirgin")
+            score += 26.0
+            reasons.append(f"Güçlü birebir uyumlu ({guclu_n})")
+        elif guclu_pc == p_guclu_pc:
+            score += 22.0
+            reasons.append(f"Güçlü perde sınıfı uyumlu ({guclu_pc} ≈ {p_guclu_pc})")
+        elif pc_dur_map.get(p_guclu_pc, 0.0) / total_dur >= 0.12:
+            score += 14.0
+            reasons.append(f"Makam güçlüsü ({p_guclu_pc}) eserde ağırlıklı")
 
         # 3. Seyir karakteri uyumu
         seyir_low = seyir_t.lower()
@@ -458,14 +501,14 @@ def detect_makam_from_xml(meta: dict) -> tuple[str, list[dict]]:
         if ("çıkıcı" in seyir_low and "çıkıcı" in prof_seyir_low) or (
             "inici" in seyir_low and "inici" in prof_seyir_low
         ):
-            score += 15.0
+            score += 12.0
             reasons.append(f"Seyir ({seyir_t}) uyumlu")
 
-        # 4. Dizi perdelerinin süre ağırlıklı kapsama oranı
-        matched_dur = sum(dur for n, dur in dur_map.items() if canonical_note_key(n) in p_scale_set)
+        # 4. Perde sınıfı süre kapsama oranı
+        matched_dur = sum(dur for n, dur in dur_map.items() if note_pitch_class(n) in p_scale_pcs)
         coverage_pct = (matched_dur / total_dur) * 100.0
         score += (coverage_pct / 100.0) * 20.0
-        reasons.append(f"Dizi süre uyumu %{coverage_pct:.1f}")
+        reasons.append(f"Perde uyumu %{coverage_pct:.1f}")
 
         scored.append({
             "Makam": m_name,
@@ -535,6 +578,11 @@ with st.sidebar:
 # ADIM 1: MusicXML Yükleme ve Seyir / Durak / Güçlü Makam Tespiti
 # ------------------------------------------------------------
 st.header("1. MusicXML Yükleme ve Makam Tespiti")
+merge_syl_toggle = st.checkbox(
+    "Ayrı gelen heceleri sözcükte otomatik birleştir (örn. Yi + tir + dim → yitirdim)",
+    value=True,
+    key="merge_syl_toggle",
+)
 mxl_upload = st.file_uploader(
     "Analiz edilecek MusicXML veya MXL dosyasını yükleyin",
     type=["musicxml", "xml", "mxl"],
@@ -543,15 +591,18 @@ mxl_upload = st.file_uploader(
 
 if mxl_upload is not None:
     try:
-        df_xml, meta_xml = parse_musicxml_full(mxl_upload)
+        df_xml, meta_xml = parse_musicxml_full(mxl_upload, merge_syllables=merge_syl_toggle)
         st.session_state.xml_df = df_xml
         st.session_state.xml_meta = meta_xml
         best_m, candidates_m = detect_makam_from_xml(meta_xml)
         st.session_state.makam_candidates = candidates_m
-        if "last_loaded_mxl_name" not in st.session_state or st.session_state.last_loaded_mxl_name != mxl_upload.name:
+        if (
+            st.session_state.get("last_loaded_mxl_name") != mxl_upload.name
+            or st.session_state.get("last_merge_state") != merge_syl_toggle
+        ):
             st.session_state.last_loaded_mxl_name = mxl_upload.name
+            st.session_state.last_merge_state = merge_syl_toggle
             st.session_state.selected_makam = best_m
-            # MusicXML'deki notalar + seçili makam dizisi pestten tize birleştirilir
             combined = sort_notes_low_to_high(
                 MAKAM_PROFILES[best_m]["scale"] + meta_xml["all_notes_low_to_high"]
             )
@@ -659,7 +710,6 @@ if st.session_state.xml_df is not None and st.session_state.xml_meta is not None
     df_analiz["standart_konum_pct"] = df_analiz["standart_konum_0_1"] * 100.0
     df_analiz["norm_word"] = df_analiz["word"].apply(normalize_text)
 
-    # Sözlükteki tematik kelimelerle MusicXML sözcüklerini eşleştir
     dict_active = st.session_state.dict_df.fillna("")
     matched_theme_map: dict[str, set[str]] = {}
 
@@ -680,7 +730,6 @@ if st.session_state.xml_df is not None and st.session_state.xml_meta is not None
                     label = f"{tema} ({ana})" if ana else tema
                     matched_theme_map.setdefault(normalize_text(xw), set()).add(label)
 
-    # Yalnızca tematik kelimeleri filtrele
     df_analiz["Tema"] = df_analiz["norm_word"].map(
         lambda nw: ", ".join(sorted(matched_theme_map[nw])) if nw in matched_theme_map else ""
     )
@@ -694,7 +743,6 @@ if st.session_state.xml_df is not None and st.session_state.xml_meta is not None
         with st.expander("MusicXML'de tespit edilen tüm sözcükleri gör"):
             st.write(", ".join(unique_xml_words) if unique_xml_words else "Sözcük etiketi (<lyric>) bulunamadı.")
     else:
-        # Her tematik sözcük geçişi (occurrence) için ortalama sayısal değer ve ses hareketi
         occ_records = []
         for (nw, w_raw, occ, tema), grp in df_thematic.groupby(
             ["norm_word", "word", "occurrence", "Tema"], as_index=False
@@ -708,7 +756,6 @@ if st.session_state.xml_df is not None and st.session_state.xml_meta is not None
             last_deg = float(grp.iloc[-1]["sayi_derecesi"])
             net_shift = last_deg - first_deg
 
-            # Ardışık adım farkları (tize mi pese mi hareket baskın?)
             diffs = grp["sayi_derecesi"].diff().dropna()
             up_steps = int((diffs > 0).sum())
             down_steps = int((diffs < 0).sum())
@@ -737,7 +784,6 @@ if st.session_state.xml_df is not None and st.session_state.xml_meta is not None
 
         occ_summary_df = pd.DataFrame(occ_records).sort_values(["Geçiş (#)", "Tematik Sözcük"])
 
-        # Kelime geneli ortalama sayısal değer tablosu
         word_summary_df = (
             occ_summary_df.groupby(["Tematik Sözcük", "Tema"], as_index=False)
             .agg(

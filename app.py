@@ -92,9 +92,25 @@ def note_to_midi_approx(note: str) -> float:
 
 
 # ------------------------------------------------------------
-# 2. Türkçe normalizasyon ve otomatik heceleme
+# 2. Türkçe normalizasyon, esnek çekim eşleşmesi ve heceleme
 # ------------------------------------------------------------
 VOWELS_TR = set("aeıioöuüâîû")
+
+COMMON_TR_SUFFIXES = (
+    "iyorum", "iyor", "uyor", "üyor", "urum", "ürüm",
+    "larimiz", "lerimiz", "lariniz", "leriniz",
+    "larim", "lerim", "larin", "lerin", "lari", "leri",
+    "lardan", "lerden", "larda", "lerde", "lara", "lere",
+    "imiz", "umuz", "umuz", "umuz", "iniz", "unuz", "ünüz",
+    "mizi", "müzi", "nizi", "nüzi", "leri", "lari",
+    "dan", "den", "tan", "ten", "nda", "nde", "ndan", "nden",
+    "lar", "ler", "dim", "dim", "dum", "düm", "tim", "tim", "tum", "tüm",
+    "di", "di", "du", "dü", "ti", "ti", "tu", "tü",
+    "mis", "mis", "mus", "mus", "mus", "mus",
+    "im", "im", "um", "um", "in", "in", "un", "un",
+    "si", "si", "su", "su", "yi", "yi", "yu", "yu",
+    "da", "de", "ta", "te", "ya", "ye", "a", "e", "i", "u",
+)
 
 
 def normalize_text(value: object) -> str:
@@ -115,9 +131,46 @@ def tokenize(value: object) -> list[str]:
     return re.findall(r"[a-z0-9]+", normalize_text(value))
 
 
+def stem_variants_tr(word_token: str) -> set[str]:
+    """Basit kural tabanlı Türkçe kök/çekim varyantları üretir."""
+    variants = {word_token}
+    if len(word_token) >= 4:
+        for suf in sorted(COMMON_TR_SUFFIXES, key=len, reverse=True):
+            if word_token.endswith(suf) and len(word_token) - len(suf) >= 2:
+                stem = word_token[: -len(suf)]
+                variants.add(stem)
+                # Ünsüz yumuşaması / sertleşmesi dönüşümleri
+                if stem.endswith("b"):
+                    variants.add(stem[:-1] + "p")
+                if stem.endswith("c"):
+                    variants.add(stem[:-1] + "c")
+                if stem.endswith("d"):
+                    variants.add(stem[:-1] + "t")
+                if stem.endswith("g"):
+                    variants.add(stem[:-1] + "k")
+                if stem.endswith("p"):
+                    variants.add(stem[:-1] + "b")
+                if stem.endswith("t"):
+                    variants.add(stem[:-1] + "d")
+                if stem.endswith("k"):
+                    variants.add(stem[:-1] + "g")
+    return variants
+
+
+def form_matches_token(form_token: str, lyric_token: str) -> bool:
+    """Sözlükteki biçim veya köküyle metindeki sözcüğün uyuşup uyuşmadığını kontrol eder."""
+    if form_token == lyric_token:
+        return True
+    if len(form_token) >= 3 and lyric_token.startswith(form_token) and len(lyric_token) - len(form_token) <= 6:
+        return True
+    form_vars = stem_variants_tr(form_token)
+    lyric_vars = stem_variants_tr(lyric_token)
+    return bool(form_vars & lyric_vars)
+
+
 def syllabify_turkish_word(word: str) -> list[str]:
     """Türkçe hece yapısına göre sözcüğü hecelere ayırır."""
-    clean = re.sub(r"[^A-Za-zÇçĞğİıÖöŞşÜüÂâÎîÛû']", "", word.strip())
+    clean = re.sub(r"[^A-Za-zÇçĞğİıÖöŞşÜüÂâÎîÛûŢţŃń']", "", word.strip())
     if not clean:
         return []
 
@@ -346,6 +399,10 @@ if "dictionary_df" not in st.session_state:
     st.session_state.dictionary_df = pd.DataFrame(DEFAULT_ROWS)
 if "loaded_dict_signature" not in st.session_state:
     st.session_state.loaded_dict_signature = None
+if "approved_candidates" not in st.session_state:
+    st.session_state.approved_candidates = pd.DataFrame(
+        columns=["Onay", "Tema", "Ana sözcük", "Metinde bulunan biçim", "Geçiş sayısı", "Geçişler"]
+    )
 if "mapping_csv_text" not in st.session_state:
     st.session_state.mapping_csv_text = (
         "occurrence,word,syllable,note,duration\n"
@@ -468,14 +525,21 @@ with download_col:
     )
 
 # ------------------------------------------------------------
-# 4. Tematik sözcük tespiti
+# 4. Tematik sözcük tespiti (çoklu geçiş destekli)
 # ------------------------------------------------------------
 st.subheader("4. Tematik sözcük tespiti")
 if lyrics.strip():
-    lyric_tokens = tokenize(lyrics)
-    token_counts: dict[str, int] = {}
-    for token in lyric_tokens:
-        token_counts[token] = token_counts.get(token, 0) + 1
+    raw_words_in_lyrics = re.findall(r"[A-Za-zÇçĞğİıÖöŞşÜüÂâÎîÛûŢţŃń']+", lyrics)
+    lyric_entries: list[tuple[str, int, str]] = []
+    occ_tracker: dict[str, int] = {}
+    for rw in raw_words_in_lyrics:
+        nt = normalize_text(rw)
+        if not nt:
+            continue
+        occ_tracker[nt] = occ_tracker.get(nt, 0) + 1
+        lyric_entries.append((nt, occ_tracker[nt], rw))
+
+    lyric_tokens = [x[0] for x in lyric_entries]
 
     candidates = []
     dictionary = st.session_state.dictionary_df.fillna("")
@@ -489,22 +553,36 @@ if lyrics.strip():
             norm_tokens = tokenize(form)
             if not norm_tokens:
                 continue
+
+            matched_occurrences: list[str] = []
+            matched_surface_forms: list[str] = []
+
             if len(norm_tokens) == 1:
-                count = token_counts.get(norm_tokens[0], 0)
+                ft = norm_tokens[0]
+                for lt, l_occ, l_raw in lyric_entries:
+                    if form_matches_token(ft, lt):
+                        matched_occurrences.append(f"{l_raw} (#{l_occ})")
+                        matched_surface_forms.append(l_raw)
             else:
                 n = len(norm_tokens)
-                count = sum(
-                    1
-                    for i in range(len(lyric_tokens) - n + 1)
-                    if lyric_tokens[i : i + n] == norm_tokens
-                )
-            if count:
+                for i in range(len(lyric_entries) - n + 1):
+                    window_tokens = [lyric_entries[j][0] for j in range(i, i + n)]
+                    if all(form_matches_token(norm_tokens[k], window_tokens[k]) for k in range(n)):
+                        phrase_raw = " ".join(lyric_entries[j][2] for j in range(i, i + n))
+                        phrase_occ = lyric_entries[i][1]
+                        matched_occurrences.append(f"{phrase_raw} (#{phrase_occ})")
+                        matched_surface_forms.append(phrase_raw)
+
+            if matched_occurrences:
+                surface_label = matched_surface_forms[0] if len(set(matched_surface_forms)) == 1 else ", ".join(dict.fromkeys(matched_surface_forms))
                 candidates.append({
                     "Onay": False,
                     "Tema": theme,
                     "Ana sözcük": main_word,
-                    "Metinde bulunan biçim": form,
-                    "Geçiş sayısı": count,
+                    "Metinde bulunan biçim": surface_label,
+                    "Geçiş sayısı": len(matched_occurrences),
+                    "Geçişler": ", ".join(matched_occurrences),
+                    "_norm_matched": sorted({normalize_text(x) for x in matched_surface_forms} | {normalize_text(form)}),
                 })
 
     if candidates:
@@ -513,20 +591,52 @@ if lyrics.strip():
             .drop_duplicates(subset=["Tema", "Ana sözcük", "Metinde bulunan biçim"])
             .reset_index(drop=True)
         )
+        display_candidate_df = candidate_df.drop(columns=["_norm_matched"])
+
+        c_btn1, c_btn2, _ = st.columns([1.2, 1.4, 3.4])
+        select_all_clicked = c_btn1.button("Tüm adayları seç")
+        clear_all_clicked = c_btn2.button("Seçimleri temizle")
+
+        if select_all_clicked:
+            display_candidate_df["Onay"] = True
+        elif clear_all_clicked:
+            display_candidate_df["Onay"] = False
+
         approved_df = st.data_editor(
-            candidate_df,
+            display_candidate_df,
             use_container_width=True,
             hide_index=True,
-            disabled=["Tema", "Ana sözcük", "Metinde bulunan biçim", "Geçiş sayısı"],
+            disabled=["Tema", "Ana sözcük", "Metinde bulunan biçim", "Geçiş sayısı", "Geçişler"],
             key="candidate_editor",
         )
         if st.button("Araştırmacı onaylarını kaydet"):
-            st.session_state.approved_candidates = approved_df[approved_df["Onay"]].copy()
-            st.success(f"{len(st.session_state.approved_candidates)} eşleşme onaylandı.")
+            chosen = approved_df[approved_df["Onay"]].copy()
+            # Eşleşen normalize biçimleri de ekle ki tablo senkronizasyonu eksiksiz çalışsın
+            norm_lookup = {
+                (r["Tema"], r["Ana sözcük"], r["Metinde bulunan biçim"]): r["_norm_matched"]
+                for _, r in candidate_df.iterrows()
+            }
+            expanded_rows = []
+            for _, cr in chosen.iterrows():
+                key = (cr["Tema"], cr["Ana sözcük"], cr["Metinde bulunan biçim"])
+                for nw in norm_lookup.get(key, [normalize_text(cr["Metinde bulunan biçim"])]):
+                    expanded_rows.append({
+                        "Tema": cr["Tema"],
+                        "Ana sözcük": cr["Ana sözcük"],
+                        "Metinde bulunan biçim": cr["Metinde bulunan biçim"],
+                        "norm_match_key": nw,
+                        "Geçiş sayısı": cr["Geçiş sayısı"],
+                        "Geçişler": cr["Geçişler"],
+                    })
+            st.session_state.approved_candidates = pd.DataFrame(expanded_rows)
+            st.success(f"{len(chosen)} aday satır onaylandı ve analiz tablosuyla senkronize edildi.")
 
         if "approved_candidates" in st.session_state and not st.session_state.approved_candidates.empty:
             st.markdown("**Onaylanmış tematik sözcükler**")
-            st.dataframe(st.session_state.approved_candidates, use_container_width=True, hide_index=True)
+            shown_approved = st.session_state.approved_candidates[
+                ["Tema", "Ana sözcük", "Metinde bulunan biçim", "Geçiş sayısı", "Geçişler"]
+            ].drop_duplicates()
+            st.dataframe(shown_approved, use_container_width=True, hide_index=True)
     else:
         st.warning("Sözlükteki biçimlerle eşleşme bulunamadı.")
 else:
@@ -624,20 +734,32 @@ if st.button("Makam ve tematik konum analizini hesapla", type="primary"):
 
         df["bolge"] = df["standart_konum_0_1"].apply(classify_band)
 
-        approved_map: dict[str, set[str]] = {}
+        # Onaylanmış tematik sözcükleri hem doğrudan hem kök/biçim eşleşmesiyle senkronize et
+        approved_entries: list[tuple[str, str]] = []
         if "approved_candidates" in st.session_state and not st.session_state.approved_candidates.empty:
             for _, r in st.session_state.approved_candidates.iterrows():
-                norm_w = normalize_text(r["Metinde bulunan biçim"])
-                approved_map.setdefault(norm_w, set()).add(f"{r['Tema']} ({r['Ana sözcük']})")
+                tag = f"{r['Tema']} ({r['Ana sözcük']})"
+                key_w = normalize_text(r.get("norm_match_key") or r.get("Metinde bulunan biçim") or "")
+                if key_w:
+                    approved_entries.append((key_w, tag))
+
+        def match_thematic_context(raw_word: object) -> str:
+            nw = normalize_text(raw_word)
+            if not nw or not approved_entries:
+                return "Tematik dışı"
+            matched_tags = sorted({
+                tag for key_w, tag in approved_entries
+                if form_matches_token(key_w, nw) or form_matches_token(nw, key_w)
+            })
+            return ", ".join(matched_tags) if matched_tags else "Tematik dışı"
 
         df["norm_word"] = df["word"].apply(normalize_text)
-        df["Tematik bağlam"] = df["norm_word"].map(
-            lambda w: ", ".join(sorted(approved_map[w])) if w in approved_map else "Tematik dışı"
-        )
+        df["Tematik bağlam"] = df["word"].apply(match_thematic_context)
         df["is_new_syllable"] = df["syllable"].astype(str).str.strip() != "~"
         df["w_deg"] = df["dizi_derecesi"] * df["duration"]
         df["w_norm"] = df["standart_konum_0_1"] * df["duration"]
 
+        # Her (occurrence, word, Tematik bağlam) geçişini ayrı satırda hesapla
         occ_df = (
             df.groupby(["occurrence", "word", "Tematik bağlam"], as_index=False)
             .agg(
@@ -650,8 +772,9 @@ if st.button("Makam ve tematik konum analizini hesapla", type="primary"):
         occ_df["Ort. derece (1..N)"] = occ_df["w_deg_sum"] / occ_df["Toplam_sure"]
         occ_df["Standart konum (0–1)"] = occ_df["w_norm_sum"] / occ_df["Toplam_sure"]
         occ_df["Standart konum (%)"] = occ_df["Standart konum (0–1)"] * 100.0
-        occ_df = occ_df.drop(columns=["w_deg_sum", "w_norm_sum"])
+        occ_df = occ_df.drop(columns=["w_deg_sum", "w_norm_sum"]).sort_values(["occurrence", "word"])
 
+        # Sözcük genel ortalaması (tüm geçişlerin süre ağırlıklı toplamı)
         word_df = (
             df.groupby(["word", "Tematik bağlam"], as_index=False)
             .agg(
@@ -675,6 +798,7 @@ if st.button("Makam ve tematik konum analizini hesapla", type="primary"):
                     w_norm_sum=("w_norm", "sum"),
                     Toplam_sure=("duration", "sum"),
                     Sozcuk_sayisi=("word", "nunique"),
+                    Gecis_sayisi=("occurrence", "nunique"),
                 )
             )
             theme_df["Ort. derece (1..N)"] = theme_df["w_deg_sum"] / theme_df["Toplam_sure"]
@@ -685,6 +809,12 @@ if st.button("Makam ve tematik konum analizini hesapla", type="primary"):
             theme_df = pd.DataFrame()
 
         st.success("Analiz tamamlandı.")
+        if title or compiler:
+            st.caption(
+                f"Eser: {title or 'Belirtilmedi'}"
+                + (f" · Kaynak/Derleyen: {compiler}" if compiler else "")
+            )
+
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("Makam / dizi", makam_adi or "Belirtilmedi")
         m2.metric("Dizi genişliği (ses sayısı)", f"{max_deg} ses (1–{max_deg})")
@@ -717,7 +847,7 @@ if st.button("Makam ve tematik konum analizini hesapla", type="primary"):
         st.dataframe(word_df.round(3), use_container_width=True, hide_index=True)
         st.bar_chart(word_df.set_index("word")[["Standart konum (%)", "Ort. derece (1..N)"]])
 
-        st.markdown("### Geçiş bazında detaylı tablo")
+        st.markdown("### Geçiş bazında detaylı tablo (occurrence)")
         st.dataframe(occ_df.round(3), use_container_width=True, hide_index=True)
 
         st.markdown("### Hece–nota satır verisi")

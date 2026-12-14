@@ -157,6 +157,17 @@ def build_default_theme_lexicon() -> Dict[str, ThemeRule]:
                 "yan": "İç yanması/hasret anlamı ile taraf/kenar anlamı ayrıştırılmalıdır.",
             },
         ),
+        "Coğrafi Öge": ThemeRule(
+            theme_name="Coğrafi Öge",
+            stems=[
+                "gesi", "çankırı", "amasya", "ordu", "harput", "kırşehir", "kastamonu", "ankara", "konya",
+                "sivas", "erzurum", "trabzon", "giresun", "rize", "diyarbakır", "urfa", "antep", "adana",
+                "izmir", "istanbul", "bursa", "edirne", "köy", "şehir", "kent", "bozkır", "kıyı", "sahil", "vadi", "tepe",
+            ],
+            ambiguity_notes={
+                "gesi": "Yöresel yer adı (Gesi) bağlamına göre Coğrafi Öge olarak değerlendirilmelidir."
+            },
+        ),
     }
 
 
@@ -695,7 +706,7 @@ if "approved_themes" not in st.session_state:
 if "lyrics_text" not in st.session_state:
     st.session_state.lyrics_text = sample_lyrics()
 
-theme_options = list(st.session_state.theme_lexicon.keys()) + ["Otomatik Tema"]
+theme_options = list(st.session_state.theme_lexicon.keys()) + ["Diğer", "Otomatik Tema"]
 
 with st.sidebar:
     st.header("Müzik ve Makam Ayarları")

@@ -9,7 +9,7 @@ import pandas as pd
 import streamlit as st
 
 st.set_page_config(
-    page_title="TürküAnaliz — Makam Dörtlü/Beşli ve Tematik Kontur Analizi",
+    page_title="TürküAnaliz — Amasya Korpusu, Makam Dörtlü/Beşli ve Tematik Kontur",
     page_icon="🎵",
     layout="wide",
 )
@@ -49,22 +49,22 @@ class MakamProfile:
 
 
 @dataclass
-class ThemeCodingRule:
-    """Nitel içerik analizi kodlama kitabı (codebook) kuralı."""
-
+class AmasyaThemeRule:
     theme_name: str
+    corpus_basis: str
     definition: str
-    inclusion_criteria: str
-    exclusion_criteria: str
+    inclusion_rule: str
+    exclusion_rule: str
     stems: List[str]
     mazmun_notes: Dict[str, str] = field(default_factory=dict)
 
 
-STOP_WORDS_TR = {
+NON_THEMATIC_WORDS_TR = {
     "bir", "ve", "ile", "icin", "için", "ama", "fakat", "ancak", "gibi", "kadar",
     "de", "da", "ki", "bu", "su", "şu", "o", "ne", "ya", "hem", "ise", "diye",
-    "mi", "mı", "mu", "mü", "beni", "seni", "onu", "bizi", "sizi", "onları",
-    "ben", "sen", "biz", "siz", "onlar", "olan", "olarak",
+    "mi", "mı", "mu", "mü", "ben", "sen", "biz", "siz", "onlar", "beni", "seni",
+    "onu", "bizi", "sizi", "onları", "bana", "sana", "ona", "olan", "olarak",
+    "ey", "ah", "aman", "uf", "vay", "leyli", "yar", "yâr", "gel", "git",
 }
 
 NOTE_NAMES_TR = ["Do", "Do#", "Re", "Re#", "Mi", "Fa", "Fa#", "Sol", "Sol#", "La", "La#", "Si"]
@@ -85,39 +85,39 @@ def build_dortlu_besli_library() -> Dict[str, TetrachordPentachordDef]:
             category="Dörtlü",
             midi_steps=[2, 2, 1],
             span_semitones=5,
-            tr_interval_hint="Tam (9) + Tam (9) + Küçük Mücenneb/Bakiye (4-5) -> 5 yarım ton",
-            description="Çargâh ve Mahur eksenlerinde görülen dörtlü kalıp.",
+            tr_interval_hint="Tam + Tam + Bakiye/Mücenneb (5 yarım ton)",
+            description="Çargâh ve Mahur eksenlerinde dörtlü kalıp.",
         ),
         "Buselik Dörtlüsü": TetrachordPentachordDef(
             name="Buselik Dörtlüsü",
             category="Dörtlü",
             midi_steps=[2, 1, 2],
             span_semitones=5,
-            tr_interval_hint="Tam (9) + Bakiye (4) + Tam (9) -> 5 yarım ton",
-            description="Buselik ve Nihavent dizilerinde temel dörtlü yapı.",
+            tr_interval_hint="Tam + Bakiye + Tam (5 yarım ton)",
+            description="Buselik ve Nihavent dizilerinde dörtlü yapı.",
         ),
         "Kürdî Dörtlüsü": TetrachordPentachordDef(
             name="Kürdî Dörtlüsü",
             category="Dörtlü",
             midi_steps=[1, 2, 2],
             span_semitones=5,
-            tr_interval_hint="Bakiye (4) + Tam (9) + Tam (9) -> 5 yarım ton",
-            description="Kürdî ve ilgili geçkilerde görülen dörtlü kalıp.",
+            tr_interval_hint="Bakiye + Tam + Tam (5 yarım ton)",
+            description="Kürdî ve ilgili geçkilerde dörtlü kalıp.",
         ),
         "Rast Dörtlüsü": TetrachordPentachordDef(
             name="Rast Dörtlüsü",
             category="Dörtlü",
             midi_steps=[2, 2, 1],
             span_semitones=5,
-            tr_interval_hint="Tam (9) + Küçük Mücenneb (8) + Bakiye/Küçük Mücenneb (5) -> 5 yarım ton",
-            description="Rast ve Mâhur seyirlerinde kullanılan dörtlü yapı.",
+            tr_interval_hint="Tam + Mücenneb + Mücenneb/Bakiye (5 yarım ton)",
+            description="Rast ve Mâhur seyirlerinde dörtlü yapı.",
         ),
         "Uşşak Dörtlüsü": TetrachordPentachordDef(
             name="Uşşak Dörtlüsü",
             category="Dörtlü",
             midi_steps=[2, 1, 2],
             span_semitones=5,
-            tr_interval_hint="Büyük Mücenneb (8) + Küçük Mücenneb (5) + Tam (9) -> 5 yarım ton",
+            tr_interval_hint="Büyük Mücenneb + Küçük Mücenneb + Tam (5 yarım ton)",
             description="Uşşak, Beyati ve Hüseyni makamlarının temel dörtlü kalıbı.",
         ),
         "Hicaz Dörtlüsü": TetrachordPentachordDef(
@@ -125,64 +125,64 @@ def build_dortlu_besli_library() -> Dict[str, TetrachordPentachordDef]:
             category="Dörtlü",
             midi_steps=[1, 3, 1],
             span_semitones=5,
-            tr_interval_hint="Bakiye (4) + Artık İkili (12-13) + Bakiye (4) -> 5 yarım ton",
-            description="Hicaz, Hümayun ve Uzzal ailesinde belirgin dörtlü kalıp.",
+            tr_interval_hint="Bakiye + Artık İkili + Bakiye (5 yarım ton)",
+            description="Hicaz ailesinde artık ikilili dörtlü kalıp.",
         ),
         "Zengûle Dörtlüsü": TetrachordPentachordDef(
             name="Zengûle Dörtlüsü",
             category="Dörtlü",
             midi_steps=[1, 3, 1],
             span_semitones=5,
-            tr_interval_hint="Küçük Mücenneb (5) + Artık İkili (12-13) + Bakiye (4) -> 5 yarım ton",
-            description="Zengûle ve Segâh/Maye geçkilerinde görülen artık ikilili dörtlü.",
+            tr_interval_hint="Mücenneb + Artık İkili + Bakiye (5 yarım ton)",
+            description="Zengûle/geçki yapılarında dörtlü kalıp.",
         ),
         "Çargâh Beşlisi": TetrachordPentachordDef(
             name="Çargâh Beşlisi",
             category="Beşli",
             midi_steps=[2, 2, 1, 2],
             span_semitones=7,
-            tr_interval_hint="Tam + Tam + Bakiye/Mücenneb + Tam -> 7 yarım ton",
-            description="Çargâh ve Mahur makamlarında beşli eksen.",
+            tr_interval_hint="Tam + Tam + Bakiye/Mücenneb + Tam (7 yarım ton)",
+            description="Çargâh ve Mahur beşli çatısı.",
         ),
         "Buselik Beşlisi": TetrachordPentachordDef(
             name="Buselik Beşlisi",
             category="Beşli",
             midi_steps=[2, 1, 2, 2],
             span_semitones=7,
-            tr_interval_hint="Tam + Bakiye + Tam + Tam -> 7 yarım ton",
-            description="Buselik ve Nihavent dizilerinde beşli yapı.",
+            tr_interval_hint="Tam + Bakiye + Tam + Tam (7 yarım ton)",
+            description="Buselik ve Nihavent beşli yapısı.",
         ),
         "Kürdî Beşlisi": TetrachordPentachordDef(
             name="Kürdî Beşlisi",
             category="Beşli",
             midi_steps=[1, 2, 2, 2],
             span_semitones=7,
-            tr_interval_hint="Bakiye + Tam + Tam + Tam -> 7 yarım ton",
-            description="Kürdî ve ilgili geçkilerde beşli yapı.",
+            tr_interval_hint="Bakiye + Tam + Tam + Tam (7 yarım ton)",
+            description="Kürdî beşli yapısı.",
         ),
         "Rast Beşlisi": TetrachordPentachordDef(
             name="Rast Beşlisi",
             category="Beşli",
             midi_steps=[2, 2, 1, 2],
             span_semitones=7,
-            tr_interval_hint="Tam + Küçük Mücenneb + Küçük Mücenneb + Tam -> 7 yarım ton",
-            description="Rast makamının temel beşli çatısı.",
+            tr_interval_hint="Tam + Mücenneb + Mücenneb + Tam (7 yarım ton)",
+            description="Rast makamının temel beşli yapısı.",
         ),
         "Hüseyni Beşlisi": TetrachordPentachordDef(
             name="Hüseyni Beşlisi",
             category="Beşli",
             midi_steps=[2, 1, 2, 2],
             span_semitones=7,
-            tr_interval_hint="Uşşak dörtlüsü + Tam ses (Hüseyni/Neva ekseni) -> 7 yarım ton",
-            description="Hüseyni, Uşşak ve Beyati seyirlerinde 5. dereceye uzanan beşli yapı.",
+            tr_interval_hint="Uşşak dörtlüsü + Tam ses (7 yarım ton)",
+            description="Hüseyni, Uşşak ve Beyati seyirlerinde 5. dereceye uzanan beşli.",
         ),
         "Hicaz Beşlisi": TetrachordPentachordDef(
             name="Hicaz Beşlisi",
             category="Beşli",
             midi_steps=[1, 3, 1, 2],
             span_semitones=7,
-            tr_interval_hint="Hicaz dörtlüsü + Tam ses -> 7 yarım ton",
-            description="Hicaz ailesinde genişletilmiş beşli kalıp.",
+            tr_interval_hint="Hicaz dörtlüsü + Tam ses (7 yarım ton)",
+            description="Hicaz ailesinde beşli kalıp.",
         ),
     }
 
@@ -197,8 +197,8 @@ def build_makam_catalog() -> Dict[str, MakamProfile]:
             scale_degrees_semitones=[0, 2, 3, 5, 7, 8, 10, 12, 14, 15, 17],
             seyir_character="Çıkıcı / Uşşak Dörtlüsü + Hüseyni Beşlisi Eksenli",
             patterns=[lib["Uşşak Dörtlüsü"], lib["Hüseyni Beşlisi"], lib["Buselik Dörtlüsü"]],
-            alteration_hint="Dügah üzerinde Uşşak dörtlüsü ve Neva/Hüseyni yönelimli beşli kalıplar",
-            notes="Seçilen Uşşak makamı için kelime pencerelerinde Uşşak dörtlüsü ve Hüseyni/Buselik kalıpları aranır.",
+            alteration_hint="Dügah üzerinde Uşşak dörtlüsü ve 5. derece/Hüseyni yönelimli kalıplar",
+            notes="Seçilen Uşşak makamına göre kelime pencerelerindeki dörtlü ve beşli yapılar incelenir.",
         ),
         "Beyati": MakamProfile(
             name="Beyati",
@@ -207,8 +207,8 @@ def build_makam_catalog() -> Dict[str, MakamProfile]:
             scale_degrees_semitones=[0, 2, 3, 5, 7, 8, 10, 12, 14, 15, 17],
             seyir_character="İnici-Çıkıcı / Üst Bölge ve Dörtlü-Beşli Eksenli",
             patterns=[lib["Uşşak Dörtlüsü"], lib["Hüseyni Beşlisi"], lib["Çargâh Dörtlüsü"]],
-            alteration_hint="Uşşak ile aynı ses sahasında inici-çıkıcı hareket ve üst dörtlü/beşli bağlantıları",
-            notes="Seçilen Beyati makamı için kelime pencerelerindeki dörtlü ve beşli yapılar incelenir.",
+            alteration_hint="Uşşak ile ortak ses sahasında inici-çıkıcı hareket ve üst dörtlü/beşli eklemleri",
+            notes="Seçilen Beyati makamına göre kelime pencerelerindeki dörtlü ve beşli kalıplar tespit edilir.",
         ),
         "Hüseyni": MakamProfile(
             name="Hüseyni",
@@ -217,8 +217,8 @@ def build_makam_catalog() -> Dict[str, MakamProfile]:
             scale_degrees_semitones=[0, 2, 3, 5, 7, 9, 10, 12, 14, 15, 17],
             seyir_character="İnici-Çıkıcı / Hüseyni Beşlisi + Uşşak Dörtlüsü",
             patterns=[lib["Hüseyni Beşlisi"], lib["Uşşak Dörtlüsü"], lib["Rast Beşlisi"]],
-            alteration_hint="Hüseyni beşlisi ve tiz bölgede dörtlü/beşli eklemleri",
-            notes="Seçilen Hüseyni makamı için kelime geçişlerindeki beşli ve dörtlü kalıplar belirlenir.",
+            alteration_hint="Hüseyni beşlisi ve tiz bölgeye açılan dörtlü/beşli kalıplar",
+            notes="Seçilen Hüseyni makamına göre kelime pencerelerindeki beşli ve dörtlü kalıplar belirlenir.",
         ),
         "Hicaz": MakamProfile(
             name="Hicaz",
@@ -227,8 +227,8 @@ def build_makam_catalog() -> Dict[str, MakamProfile]:
             scale_degrees_semitones=[0, 1, 4, 5, 7, 8, 10, 12, 13, 16, 17],
             seyir_character="İnici-Çıkıcı / Hicaz Dörtlüsü ve Beşlisi",
             patterns=[lib["Hicaz Dörtlüsü"], lib["Hicaz Beşlisi"], lib["Zengûle Dörtlüsü"], lib["Buselik Dörtlüsü"]],
-            alteration_hint="Artık ikili içeren Hicaz dörtlüsü/beşlisi ve üst/alt eklem dörtlüleri",
-            notes="Seçilen Hicaz makamı için kelime pencerelerindeki dörtlü ve beşli kalıplar sınanır.",
+            alteration_hint="Artık ikili içeren Hicaz dörtlüsü/beşlisi ve eklem dörtlüleri",
+            notes="Seçilen Hicaz makamına göre kelime pencerelerindeki dörtlü ve beşli yapılar incelenir.",
         ),
         "Rast": MakamProfile(
             name="Rast",
@@ -238,7 +238,7 @@ def build_makam_catalog() -> Dict[str, MakamProfile]:
             seyir_character="Çıkıcı / Rast Beşlisi + Çargâh/Rast Dörtlüsü",
             patterns=[lib["Rast Beşlisi"], lib["Rast Dörtlüsü"], lib["Çargâh Beşlisi"], lib["Çargâh Dörtlüsü"]],
             alteration_hint="Rast beşlisi üzerinde Rast veya Çargâh dörtlüsü birleşimi",
-            notes="Seçilen Rast makamı için kelime aralıklarındaki beşli ve dörtlü kalıplar tespit edilir.",
+            notes="Seçilen Rast makamı için kelime pencerelerindeki beşli ve dörtlü kalıplar tespit edilir.",
         ),
         "Kürdi": MakamProfile(
             name="Kürdi",
@@ -248,91 +248,140 @@ def build_makam_catalog() -> Dict[str, MakamProfile]:
             seyir_character="Çıkıcı-İnici / Kürdî Dörtlüsü ve Beşlisi",
             patterns=[lib["Kürdî Dörtlüsü"], lib["Kürdî Beşlisi"], lib["Buselik Dörtlüsü"]],
             alteration_hint="1. dereceden itibaren yarım-tam-tam yürüyüşlü Kürdî dörtlüsü/beşlisi",
-            notes="Seçilen Kürdi makamı için kelime pencerelerindeki dörtlü ve beşli yapılar analiz edilir.",
-        ),
-        "Buselik": MakamProfile(
-            name="Buselik",
-            default_tonic_midi=69,
-            default_tonic_name="La4 (Dügah)",
-            scale_degrees_semitones=[0, 2, 3, 5, 7, 9, 11, 12, 14, 15, 17],
-            seyir_character="Çıkıcı / Buselik Beşlisi + Kürdî/Buselik Dörtlüsü",
-            patterns=[lib["Buselik Beşlisi"], lib["Buselik Dörtlüsü"], lib["Kürdî Dörtlüsü"]],
-            alteration_hint="Buselik beşlisi ve üst/alt dörtlü eklemleri",
-            notes="Seçilen Buselik makamı için kelime pencerelerindeki beşli ve dörtlü kalıplar tespit edilir.",
-        ),
-        "Çargâh": MakamProfile(
-            name="Çargâh",
-            default_tonic_midi=60,
-            default_tonic_name="Do4 (Çargâh)",
-            scale_degrees_semitones=[0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17],
-            seyir_character="Çıkıcı / Çargâh Beşlisi + Çargâh Dörtlüsü",
-            patterns=[lib["Çargâh Beşlisi"], lib["Çargâh Dörtlüsü"], lib["Rast Beşlisi"]],
-            alteration_hint="Çargâh beşlisi ve dörtlü kalıpları",
-            notes="Seçilen Çargâh makamı için kelime aralıklarındaki dörtlü ve beşli kalıplar incelenir.",
+            notes="Seçilen Kürdi makamı için kelime pencerelerindeki dörtlü ve beşli kalıplar incelenir.",
         ),
     }
 
 
-def build_academic_codebook() -> Dict[str, ThemeCodingRule]:
-    """Akademik nitel içerik analizi kodlama kitabı (codebook)."""
+def build_amasya_codebook() -> Dict[str, AmasyaThemeRule]:
+    """
+    Amasya yöresi TRT repertuvarındaki 48 metinden türetilmiş
+    akademik nitel içerik analizi kodlama kitabı.
+    """
     return {
-        "Sevgi / Aşk": ThemeCodingRule(
-            theme_name="Sevgi / Aşk",
-            definition="Duygusal bağlılık, muhabbet, sevgiliye yönelim, özlem ve aşkın yarattığı içsel yoğunluğu ifade eden sözcük ve mazmunlar.",
-            inclusion_criteria="Sevgiliyi imleyen sözcükler (yâr, can, sevda), duygusal bağlılık kökleri ve aşk mazmunu taşıyan imgeler (dize bağlamıyla doğrulanmak koşuluyla).",
-            exclusion_criteria="Düz/somut botanik gönderim taşıyan 'gül' (ör. fidan dikmek) veya kip/eylem çekimiyle bağlam dışı kalan kullanımlar.",
-            stems=["sev", "yar", "yâr", "aşk", "sevda", "gönül", "gül", "bülbül", "can", "özle", "viran", "deli"],
-            mazmun_notes={
-                "gül": "Halk şiirinde sevgili/aşk mazmunu olabileceği gibi gerçek çiçek veya 'gülmek' fiili de olabilir; dize bağlamı kontrol edilmelidir.",
-                "bülbül": "Çoğunlukla âşık/özlem mazmunuyla birlikte anılır; bağlama göre değerlendirilmelidir.",
-            },
-        ),
-        "Ayrılık / Gurbet": ThemeCodingRule(
-            theme_name="Ayrılık / Gurbet",
-            definition="Sıladan/yuvadan uzaklaşma, gurbete düşme, yol/mesafe, ayrılık acısı ve kavuşma beklentisini gösteren anlamsal alan.",
-            inclusion_criteria="Gurbet, sıla, ayrılık, göç, yol/uzaklık ve gurbet el/turna gibi ayrılık-özlem çağrışımlı sözcükler.",
-            exclusion_criteria="Yön/yer belirtmeksizin kullanılan salt bağlaç/edatlar veya tamamen farklı anlamdaki homonim sözcükler.",
-            stems=["gurbet", "ayrıl", "sıla", "hasret", "göç", "turna", "yol", "uzak", "felek", "kader"],
-            mazmun_notes={
-                "turna": "Türkü geleneğinde sılaya/yâre haber ulaştıran motif olarak ayrılık/gurbet bağlamında sık geçer.",
-                "yol": "Hem fiziksel yolculuk/gurbet yolu hem de mecazi yaşam/kavuşma yolu anlamı taşıyabilir.",
-            },
-        ),
-        "Doğa / Mekân": ThemeCodingRule(
-            theme_name="Doğa / Mekân",
-            definition="Fiziksel coğrafya, tabiat unsurları ve yaşanılan/seyredilen somut veya imgelenmiş mekânları temsil eden anlamsal alan.",
-            inclusion_criteria="Dağ, bağ, bahçe, su, ırmak, çay, ova, yayla, taş, kar, rüzgâr/yel, orman, kuş gibi doğa ve mekân sözcükleri.",
-            exclusion_criteria="'Bağ' sözcüğünün bağlamak fiili veya bağlama çalgısı olarak geçtiği durumlar (bağlama göre ayrıştırılmalıdır).",
-            stems=["dağ", "bağ", "bahçe", "su", "ırmak", "çay", "ova", "yayla", "taş", "kar", "rüzgar", "yel", "orman", "kuş"],
-            mazmun_notes={
-                "bağ": "Üzüm bağı/mekân anlamı ile 'bağlamak' fiili veya 'bağlama' çalgısı dize bağlamında ayırt edilmelidir.",
-                "dağ": "Somut coğrafi yükselti veya aşk/hasret engelini simgeleyen imge olarak değerlendirilebilir.",
-            },
-        ),
-        "İnanç / Sabır": ThemeCodingRule(
-            theme_name="İnanç / Sabır",
-            definition="Maneviyat, tevekkül, sabır, yakarış, kader/nasip inancı ve tasavvufi/ahlaki teslimiyetle ilişkili ifadeler.",
-            inclusion_criteria="Hak, Allah, pir, kul, sabır/sabret, dua, nasip, kader, ah ve iç yanması/imtihan anlamındaki sözcükler.",
-            exclusion_criteria="Dize bağlamında manevi/sabır anlamı taşımayan gündelik veya eşsesli kullanımlar.",
-            stems=["hak", "allah", "pir", "kul", "sabır", "sabret", "dua", "nasip", "kader", "ah", "yan"],
-            mazmun_notes={
-                "hak": "İlâhî adalet/tanrısal isim veya gerçek/pay anlamı dize bağlamına göre belirlenmelidir.",
-                "yan": "Hasret/aşk ateşiyle 'yanmak' ile mekânsal 'yan/taraf' anlamı ayrıştırılmalıdır.",
-            },
-        ),
-        "Coğrafi Öge": ThemeCodingRule(
-            theme_name="Coğrafi Öge",
-            definition="Yöresel adlar, il/ilçe/köy/semt toponimleri ve yerleşim/bölge bildiren coğrafi göstergeler.",
-            inclusion_criteria="Gesi, Çankırı, Amasya, Ordu, Harput, Kırşehir, Kastamonu vb. yer adları ile köy, şehir, kent, yayla/kıyı gibi yer bildiren ögeler.",
-            exclusion_criteria="Yer adı olmayan kişi adları veya benzer yazımlı genel sözcükler.",
+        "Sevgi, Naz ve Kavuşma": AmasyaThemeRule(
+            theme_name="Sevgi, Naz ve Kavuşma",
+            corpus_basis="Amasya repertuvarındaki aşk, sevgili, güzellik, naz/cilve ve kavuşma/kavilleşme türküleri",
+            definition="Sevgiliye duyulan aşkı, gönül bağlılığını, naz/cilve/meşki ve kavuşma arzusunu dile getiren sözcük ve mazmunlar.",
+            inclusion_rule="Sev-/sevda, gönül, canan, güzel, naz/nazlan-, cilve, meyil, kavuş-/kavil, elma, nar, üzüm, gül gibi aşk/sevgili/kavuşma çağrışımlı kökler (dize bağlamıyla).",
+            exclusion_rule="Gündelik veya coğrafi/inanç bağlamındaki benzer kökler dize bağlamında kontrol edilmelidir.",
             stems=[
-                "gesi", "çankırı", "amasya", "ordu", "harput", "kırşehir", "kastamonu", "ankara", "konya",
-                "sivas", "erzurum", "trabzon", "giresun", "rize", "diyarbakır", "urfa", "antep", "adana",
-                "izmir", "istanbul", "bursa", "edirne", "köy", "şehir", "kent", "vadi", "tepe",
+                "sev", "sevda", "gönül", "canan", "güzel", "naz", "nazlan", "cilve",
+                "meyil", "kavuş", "kavil", "dost", "can", "elma", "nar", "üzüm", "gül",
             ],
             mazmun_notes={
-                "gesi": "Kayseri Gesi gibi yöresel yer adı bağlamında Coğrafi Öge olarak kodlanır.",
+                "gül": "Amasya türkülerinde sevgili/aşk imgesi olarak geçebildiği gibi doğa/bahçe veya nefes/tasavvuf mazmunu da olabilir.",
+                "dost": "Halk ve tekke geleneğinde sevgili, yâren veya Hak/pir anlamı taşıyabilir; dize bağlamına bakılmalıdır.",
             },
+        ),
+        "Ayrılık, Gurbet ve Hasret": AmasyaThemeRule(
+            theme_name="Ayrılık, Gurbet ve Hasret",
+            corpus_basis="Amasya gurbet, ayrılık, sıla, turna/durna ve ağıt/efkâr anlatıları",
+            definition="Sıladan/yuvadan ayrılmayı, gurbetlik halini, hasreti, efkâr/zârı ve uzağa düşmeyi ifade eden ifadeler.",
+            inclusion_rule="Gurbet/gurbetlik, ayrıl-/ayrılık, sıla, göç, turna/durna, dur ol-, hasret/hasiret, efkâr, zâr, ağla-, yan- (hasret/ciğer yanması).",
+            exclusion_rule="Sevinç/coşku veya farklı bir bağlamdaki kullanım varsa araştırmacı düzeltmesiyle ayrıştırılır.",
+            stems=[
+                "gurbet", "ayrıl", "sıla", "göç", "turna", "durna", "hasret", "hasiret",
+                "efkâr", "zâr", "ağla", "dert", "keder", "dur ol", "yan",
+            ],
+            mazmun_notes={
+                "turna": "Türkü geleneğinde gurbet/sıla arasında haber taşıyan kutsal motif olarak ayrılık-hasret ekseninde yer alır.",
+                "durna": "Amasya/yöresel söyleyişte 'turna' karşılığı olarak gurbet ve hasret motifini taşır.",
+            },
+        ),
+        "Doğa, Mevsim ve Mekân": AmasyaThemeRule(
+            theme_name="Doğa, Mevsim ve Mekân",
+            corpus_basis="Amasya dağ, bağ/bahçe, yayla, pınar/su, çınar/selvi ve mevsim/hava imgeleri",
+            definition="Doğal çevre, coğrafi/fiziksel mekânlar, bitkiler ve mevsim/gökyüzü unsurlarını gösteren sözcükler.",
+            inclusion_rule="Dağ, bağ, bahçe, yayla, pınar/punar, su, ırmak, çayır, çimen, çınar, söğüt, selvi, kar, yel, yağmur, güz, hazan, ayaz.",
+            exclusion_rule="Yerleşim adı olarak sabitlenmiş yöre adları 'Coğrafya ve Yerleşim' temasına öncelikli olarak alınabilir.",
+            stems=[
+                "dağ", "bağ", "bahçe", "yayla", "pınar", "punar", "su", "ırmak",
+                "çayır", "çimen", "çınar", "söğüt", "selvi", "kar", "yel", "yağmur", "güz", "hazan", "ayaz",
+            ],
+            mazmun_notes={
+                "bağ": "Üzüm bağı/bahçe anlamında doğa/mekân ögesidir; 'bağlamak' fiili veya 'gönül bağlı' ifadeleriyle karıştırılmamalıdır.",
+            },
+        ),
+        "Tasavvuf, İnanç ve Öğüt": AmasyaThemeRule(
+            theme_name="Tasavvuf, İnanç ve Öğüt",
+            corpus_basis="Amasya nefes, semah, pir divanı ve nasihat/ariflik metinleri",
+            definition="İlahî/tasavvufi kavramlar, inanç ögeleri, kader/felek vurgusu ve ahlaki/bilgelik öğütleri.",
+            inclusion_rule="Hak, allah, mevla, pir, eren, kırklar, imam, şah-ı merdan, semah, nefes, kâmil, nasihat, arif, nadan, sabır, felek, kader, ikrar, dua.",
+            exclusion_rule="Dize bağlamında salt gündelik kullanım varsa araştırmacı tarafından gözden geçirilir.",
+            stems=[
+                "hak", "allah", "mevla", "pir", "eren", "kırklar", "imam", "merdan",
+                "semah", "nefes", "kâmil", "nasihat", "arif", "nadan", "sabır", "felek", "kader", "ikrar", "dua",
+            ],
+            mazmun_notes={
+                "felek": "Halk şiirinde talih/kader/dünya çarkı anlamında ayrılık veya imtihan bağlamında sık geçer.",
+            },
+        ),
+        "Coğrafya, Yerleşim ve Tarih": AmasyaThemeRule(
+            theme_name="Coğrafya, Yerleşim ve Tarih",
+            corpus_basis="Amasya ve çevresi yer adları, mahalle/köy/yayla toponimleri ve tarihî/millî vurgular",
+            definition="Yöresel yerleşim adları, coğrafi/idari birimler ve tarihî/cumhuriyet/vatan göndermeleri.",
+            inclusion_rule="Amasya, gümüşhacıköy, merzifon, çakallar, vermiş, helvacı, fodullu, imirler, tozanlı, zile, tokat, sivas, ankara, türkiye, atatürk, inönü, fevzi, millet, vatan.",
+            exclusion_rule="Genel doğa veya aşk sözcükleri yer/tarih adı değilse ilgili temaya kodlanır.",
+            stems=[
+                "amasya", "gümüşhacıköy", "merzifon", "çakallar", "vermiş", "helvacı",
+                "fodullu", "imirler", "tozanlı", "zile", "tokat", "sivas", "ankara",
+                "türkiye", "atatürk", "inönü", "fevzi", "millet", "vatan", "köy", "şehir",
+            ],
+            mazmun_notes={
+                "çakallar": "Amasya'da bağlık tepe adı olarak yöresel coğrafya kaydı taşır.",
+                "helvacı": "Amasya yakınındaki yerleşim yeri olarak kaynakta belirtilmiştir.",
+            },
+        ),
+        "Gelenek, Töre ve Yaşam": AmasyaThemeRule(
+            theme_name="Gelenek, Töre ve Yaşam",
+            corpus_basis="Amasya düğün/kına/gelin, aile/akrabalık, halay ve gündelik yaşam/nesne sözcükleri",
+            definition="Geleneksel törenler, aile/hısım ilişkileri, oyun/halay ve gündelik yaşam/giyim/ev eşyası ögeleri.",
+            inclusion_rule="Gelin, kına, düğün, nikâh, ana, baba, gaynana, gaynata, görüm, halay, bindallı, ilvanlı, liba, testî, bardak, soku, yorgan.",
+            exclusion_rule="Tamamen mecazi veya farklı anlama kayan kullanımlar bağlama göre değerlendirilir.",
+            stems=[
+                "gelin", "kına", "düğün", "nikâh", "ana", "baba", "gaynana", "gaynata",
+                "görüm", "halay", "bindallı", "ilvanlı", "liba", "testî", "bardak", "soku", "yorgan",
+            ],
+            mazmun_notes={
+                "kına": "Düğün/gelin töreni ve ayrılık/fedakârlık çağrışımlarıyla yöresel türkülerde öne çıkar.",
+            },
+        ),
+    }
+
+
+def sample_amasya_corpus_texts() -> Dict[str, str]:
+    """Paylaştığınız Amasya repertuvarından seçilmiş örnek güfte metinleri."""
+    return {
+        "3. Amasya'nın Dağları": (
+            "Amasya'nın dağları üzümlüdür bağları\n"
+            "Pek hoşuma gidiyor saçlarının bağları\n"
+            "Haydi haydi cimdallı kızlar giyer bindallı\n"
+            "Gönül güzele bağlı şimdi kızlar ilvanlı"
+        ),
+        "4. Amasyalı Zileli": (
+            "Amasyalı Zileli pınarları lüleli\n"
+            "Pınara bir kız gelmiş eli kolu kınalı\n"
+            "Üzüm koydum sepete yar oturur tepede\n"
+            "Ben bir yeni yâr sevdim şan olsun memlekete"
+        ),
+        "14. Dağdan Kestim Çınarı": (
+            "Dağdan kestim çınarı çınarın dalı sarı\n"
+            "Ağlamaktan kurudu gözlerimin pınarı\n"
+            "Uyanamiyom yavrum ben de bu gurbetliğe dayanamıyom\n"
+            "Bozuldu bağlar hazan yeli değdi"
+        ),
+        "19. Eğlen Sana Bir Nasihat Edeyim": (
+            "Eğlen sana bir nasihat edeyim hatırdan gönülden geçici olma\n"
+            "Yiğidin başına bir hal gelince halin nadanlara açıcı olma\n"
+            "Arif ol mecliste kelamı dinle el iki söylerse sen birin söyle\n"
+            "Alçaklara otur gözet kendini gati yükseklerden uçucu olma"
+        ),
+        "29. Gökyüzünde Bölük Bölük Durnalar": (
+            "Gökyüzünde bölük bölük durnalar\n"
+            "Nerededir meskeniniz eliniz\n"
+            "Bir name yazayım yâre götürün\n"
+            "Dost eline uğrar m'ola yolunuz"
         ),
     }
 
@@ -361,20 +410,13 @@ def stem_variants(stem: str) -> List[str]:
     return list(variants)
 
 
-def classify_word_academically(
+def classify_word_amasya(
     word: str,
-    codebook: Dict[str, ThemeCodingRule],
+    codebook: Dict[str, AmasyaThemeRule],
 ) -> Tuple[str, str, List[str]]:
-    """
-    Akademik sınıflama sonucu döndürür:
-    (Önerilen Tema, Gerekçe/Kural Özeti, Mazmun/Bağlam Notları)
-    """
     norm = normalize_tr_word(word)
-    if len(norm) < 2:
-        return "Tema Dışı (Kısa/İşlevsel)", "Kural: <2 karakter (tema dışı)", []
-
-    if norm in STOP_WORDS_TR:
-        return "Tema Dışı (Kısa/İşlevsel)", "Kural: İşlevsel sözcük/edat/bağlaç filtresi", []
+    if len(norm) < 2 or norm in NON_THEMATIC_WORDS_TR:
+        return "Tema Dışı (Ünlem / İşlevsel)", "Kural: Kısa sözcük, ünlem veya işlevsel sözcük", []
 
     matched_themes: List[str] = []
     matched_stems: List[str] = []
@@ -393,17 +435,16 @@ def classify_word_academically(
                     break
 
     if not matched_themes:
-        return "Kodlanmamış (Aday Sözcük)", "Kodlama kitabında kök eşleşmesi yok; araştırmacı kararı gerekir.", []
+        return "Kodlanmamış (Amasya Aday Sözcük)", "Amasya sözlüğünde doğrudan eşleşme yok; araştırmacı kararı gerekir.", []
 
-    primary_theme = matched_themes[0]
-    reason = f"Kök eşleşmesi: {', '.join(matched_stems)} -> {primary_theme}"
+    primary = matched_themes[0]
+    reason = f"Amasya kök eşleşmesi ({', '.join(matched_stems)}) -> {primary}"
     if len(matched_themes) > 1:
-        reason += f" (Çoklu tema adaylığı: {', '.join(matched_themes)})"
-    return primary_theme, reason, notes
+        reason += f" | Diğer aday temalar: {', '.join(matched_themes[1:])}"
+    return primary, reason, notes
 
 
 def extract_words_with_context(lyrics_text: str) -> List[Tuple[int, int, str, str]]:
-    """Döndürür: (sıra, satır_no, kelime, dize_metni)"""
     items: List[Tuple[int, int, str, str]] = []
     pos = 0
     for line_idx, line in enumerate(lyrics_text.splitlines(), start=1):
@@ -431,13 +472,13 @@ def detect_dortlu_besli(
     unique_sorted = sorted(set(midis))
     rel_semitones = [p - unique_sorted[0] for p in unique_sorted]
 
-    candidate_patterns = list(full_library.values()) if search_all_library else makam_profile.patterns
+    candidates = list(full_library.values()) if search_all_library else makam_profile.patterns
 
     best_pat: Optional[TetrachordPentachordDef] = None
     best_score = -1.0
     best_note = ""
 
-    for pat in candidate_patterns:
+    for pat in candidates:
         cum_degrees = [0]
         acc = 0
         for stp in pat.midi_steps:
@@ -475,7 +516,7 @@ def detect_dortlu_besli(
             f"Dar Aralık ({span} y.t.)",
             "Kısa Aralık",
             score_pct,
-            "Dörtlü/beşli sınırına ulaşmayan dar aralık; pencere genişletilerek incelenebilir.",
+            "Dörtlü/beşli sınırına ulaşmayan dar aralık; pencere genişletilebilir.",
         )
 
     if best_pat is None:
@@ -493,7 +534,7 @@ def build_word_contour_dataframe(
     notes: List[NoteEvent],
     makam_profile: MakamProfile,
     full_library: Dict[str, TetrachordPentachordDef],
-    codebook: Dict[str, ThemeCodingRule],
+    codebook: Dict[str, AmasyaThemeRule],
     approved_map: Dict[str, str],
     window_mode: str = "Genişletilmiş Pencere (±1 Nota)",
     search_all_library: bool = False,
@@ -507,7 +548,7 @@ def build_word_contour_dataframe(
     total_notes = max(1, len(notes))
 
     for idx, (word_order, line_no, word_str, line_ctx) in enumerate(words):
-        suggested_theme, rule_reason, word_notes = classify_word_academically(word_str, codebook)
+        suggested_theme, rule_reason, word_notes = classify_word_amasya(word_str, codebook)
         for m_note in word_notes:
             msg = f"Satır {line_no} ('{word_str}'): {m_note}"
             if msg not in mazmun_warnings:
@@ -515,13 +556,9 @@ def build_word_contour_dataframe(
 
         key = f"{word_order}:{normalize_tr_word(word_str)}"
         approved_theme = approved_map.get(key, suggested_theme)
-
-        if approved_theme == suggested_theme:
-            coding_mode = "Kural Önerisi Korundu"
-        elif suggested_theme.startswith("Tema Dışı"):
-            coding_mode = "İşlevsel Sözcük Manuel Kodlandı"
-        else:
-            coding_mode = "Araştırmacı Bağlamsal Düzeltmesi"
+        verification_status = (
+            "Amasya Kuralı Korundu" if approved_theme == suggested_theme else "Araştırmacı Bağlamsal Doğrulaması"
+        )
 
         if has_note_lyrics:
             matched_indices = [
@@ -578,7 +615,7 @@ def build_word_contour_dataframe(
                 "Dize Bağlamı": line_ctx,
                 "Kodlama Kuralı": rule_reason,
                 "Onaylanan Tema": approved_theme,
-                "Doğrulama Durumu": coding_mode,
+                "Doğrulama": verification_status,
                 "Ezgisel Kontur": contour_label,
                 "Dörtlü / Beşli": pat_name,
                 "Tür": pat_cat,
@@ -598,7 +635,6 @@ def build_word_contour_dataframe(
 
 def parse_musicxml_bytes(xml_bytes: bytes) -> Tuple[List[NoteEvent], Optional[str]]:
     root = ET.fromstring(xml_bytes)
-
     work_title_el = root.find(".//work/work-title")
     movement_title_el = root.find(".//movement-title")
     title = None
@@ -696,28 +732,19 @@ def parse_musicxml_bytes(xml_bytes: bytes) -> Tuple[List[NoteEvent], Optional[st
 
 def sample_melody() -> List[NoteEvent]:
     raw = [
-        (76, "Mi5", 0.0, 1.0, 1.5, "Gesi"),
-        (74, "Re5", 1.0, 1.0, 1.0, "bağlarında"),
-        (72, "Do5", 2.0, 1.0, 1.2, "dolanıyorum"),
-        (71, "Si4", 3.0, 1.0, 1.0, "Yitirdim"),
-        (76, "Mi5", 4.0, 1.5, 1.5, "yârimi"),
-        (77, "Fa5", 5.5, 0.5, 1.0, "aranıyorum"),
-        (76, "Mi5", 6.0, 1.0, 1.3, "Bir gül"),
-        (74, "Re5", 7.0, 1.0, 1.0, "dağlara"),
-        (72, "Do5", 8.0, 1.0, 1.2, "düşmüşüm"),
-        (71, "Si4", 9.0, 1.0, 1.0, "Gurbet elde"),
-        (69, "La4", 10.0, 2.0, 1.6, "sabırla"),
+        (76, "Mi5", 0.0, 1.0, 1.5, "Amasya'nın"),
+        (74, "Re5", 1.0, 1.0, 1.0, "dağları"),
+        (72, "Do5", 2.0, 1.0, 1.2, "üzümlüdür"),
+        (71, "Si4", 3.0, 1.0, 1.0, "bağları"),
+        (76, "Mi5", 4.0, 1.5, 1.5, "gönül"),
+        (77, "Fa5", 5.5, 0.5, 1.0, "güzele"),
+        (76, "Mi5", 6.0, 1.0, 1.3, "bağlı"),
+        (74, "Re5", 7.0, 1.0, 1.0, "kızlar"),
+        (72, "Do5", 8.0, 1.0, 1.2, "bindallı"),
+        (71, "Si4", 9.0, 1.0, 1.0, "ilvanlı"),
+        (69, "La4", 10.0, 2.0, 1.6, "Amasya"),
     ]
     return [NoteEvent(m, name, onset, dur, beat, lyr) for m, name, onset, dur, beat, lyr in raw]
-
-
-def sample_lyrics() -> str:
-    return (
-        "Gesi bağlarında dolanıyorum\n"
-        "Yitirdim yârimi aranıyorum\n"
-        "Bir gül için dağlara düşmüşüm\n"
-        "Gurbet elde sabırla bekliyorum"
-    )
 
 
 def enrich_notes(notes: List[NoteEvent]) -> List[NoteEvent]:
@@ -740,26 +767,27 @@ def enrich_notes(notes: List[NoteEvent]) -> List[NoteEvent]:
     return enriched
 
 
-st.title("🎵 TürküAnaliz — Makam Dörtlü/Beşli ve Akademik Tematik Kontur Analizi")
-st.caption("Seçilen makama göre dörtlü/beşli tespiti ve nitel içerik analizi (codebook + bağlam + doğrulama) temelli tematik kontur.")
+st.title("🎵 TürküAnaliz — Amasya Korpusu, Makam Dörtlü/Beşli ve Tematik Kontur")
+st.caption("Amasya yöresi repertuvarına dayalı tematik kodlama + seçilen makama göre dörtlü/beşli ve ezgisel kontur analizi.")
 
 full_library = build_dortlu_besli_library()
 catalog = build_makam_catalog()
+amasya_samples = sample_amasya_corpus_texts()
 
-if "academic_codebook" not in st.session_state:
-    st.session_state.academic_codebook = build_academic_codebook()
+if "amasya_codebook" not in st.session_state:
+    st.session_state.amasya_codebook = build_amasya_codebook()
 if "approved_themes" not in st.session_state:
     st.session_state.approved_themes = {}
 if "lyrics_text" not in st.session_state:
-    st.session_state.lyrics_text = sample_lyrics()
+    st.session_state.lyrics_text = amasya_samples["3. Amasya'nın Dağları"]
 
 theme_options = (
-    list(st.session_state.academic_codebook.keys())
-    + ["Kodlanmamış (Aday Sözcük)", "Tema Dışı (Kısa/İşlevsel)", "Diğer"]
+    list(st.session_state.amasya_codebook.keys())
+    + ["Kodlanmamış (Amasya Aday Sözcük)", "Tema Dışı (Ünlem / İşlevsel)", "Diğer"]
 )
 
 with st.sidebar:
-    st.header("1. Makam ve Pencere Ayarları")
+    st.header("1. Makam ve Nota Ayarları")
     uploaded_file = st.file_uploader("MusicXML (.xml / .musicxml) Yükle", type=["xml", "musicxml"])
     selected_makam_name = st.selectbox("Makam Seçin", options=list(catalog.keys()), index=0)
     window_mode = st.selectbox(
@@ -774,23 +802,23 @@ with st.sidebar:
     search_all_library = st.checkbox("Geçkiler için tüm dörtlü/beşli kütüphanesinde ara", value=False)
 
     st.divider()
-    st.header("2. Kodlama Kitabı Kök Güncelleme")
-    edit_theme = st.selectbox("Tema Seçin", list(st.session_state.academic_codebook.keys()))
-    current_stems_str = ", ".join(st.session_state.academic_codebook[edit_theme].stems)
+    st.header("2. Amasya Sözlüğü Kök Düzenleyici")
+    edit_theme = st.selectbox("Tema Seçin", list(st.session_state.amasya_codebook.keys()))
+    current_stems_str = ", ".join(st.session_state.amasya_codebook[edit_theme].stems)
     new_stems_str = st.text_area(
-        "Kök / Gövde Sözcükler",
+        "Amasya Kök / Gövde Sözcükler",
         value=current_stems_str,
         height=100,
-        key=f"stems_area_{edit_theme}",
+        key=f"amasya_stems_{edit_theme}",
     )
-    if st.button("Tema Köklerini Güncelle", use_container_width=True):
-        st.session_state.academic_codebook[edit_theme].stems = [
+    if st.button("Amasya Temasını Güncelle", use_container_width=True):
+        st.session_state.amasya_codebook[edit_theme].stems = [
             s.strip() for s in new_stems_str.split(",") if s.strip()
         ]
         st.success(f"{edit_theme} kök listesi güncellendi.")
 
 try:
-    source_label = "Yerleşik Örnek Ezgi"
+    source_label = "Yerleşik Örnek Ezgi (Amasya Excerpt)"
     if uploaded_file is not None:
         notes, xml_title = parse_musicxml_bytes(uploaded_file.getvalue())
         source_label = f"Yüklenen Dosya: {uploaded_file.name}" + (f" — {xml_title}" if xml_title else "")
@@ -801,24 +829,25 @@ try:
     active_profile = catalog[selected_makam_name]
 
     st.info(
-        f"**Aktif Kaynak:** {source_label} | **Seçilen Makam:** **{active_profile.name}** "
-        f"({active_profile.default_tonic_name}) | **Toplam Nota:** {len(enriched)}"
+        f"**Yöre Korpusu:** Amasya (48 Türkü/Nefes Metni) | **Seçilen Makam:** **{active_profile.name}** "
+        f"({active_profile.default_tonic_name}) | **Aktif Kaynak:** {source_label}"
     )
 
-    with st.expander("📚 Akademik Kodlama Kitabı (Codebook — Tanım, Dahil/Hariç ve Mazmun Ölçütleri)", expanded=False):
+    with st.expander("📚 Amasya Korpus Kodlama Kitabı (Tanım, Dahil/Hariç Ölçütleri ve Kökler)", expanded=False):
         cb_rows = [
             {
                 "Tema": r.theme_name,
+                "Korpus Dayanağı": r.corpus_basis,
                 "Kuramsal Tanım": r.definition,
-                "Dahil Etme Ölçütü": r.inclusion_criteria,
-                "Hariç Tutma Ölçütü": r.exclusion_criteria,
+                "Dahil Etme Ölçütü": r.inclusion_rule,
+                "Hariç Tutma Ölçütü": r.exclusion_rule,
                 "Kökler": ", ".join(r.stems),
             }
-            for r in st.session_state.academic_codebook.values()
+            for r in st.session_state.amasya_codebook.values()
         ]
         st.dataframe(cb_rows, use_container_width=True, hide_index=True)
 
-    with st.expander(f"🎼 {active_profile.name} Makamı — Dörtlü ve Beşli Kalıpları", expanded=False):
+    with st.expander(f"🎼 {active_profile.name} Makamı — Kullanılan Dörtlü ve Beşli Kalıplar", expanded=False):
         st.write(f"**Seyir Yapısı:** {active_profile.seyir_character} | **İpucu:** {active_profile.alteration_hint}")
         pat_rows = [
             {
@@ -833,23 +862,34 @@ try:
         st.dataframe(pat_rows, use_container_width=True, hide_index=True)
 
     st.divider()
-    st.subheader("1. Güfte Metni ve Bağlamlı Tematik Doğrulama")
+    st.subheader("1. Amasya Güfte Metni ve Bağlamlı Tematik Doğrulama")
 
-    lyrics_input = st.text_area("Türkü Güftesini Girin veya Düzenleyin", value=st.session_state.lyrics_text, height=130)
+    preset_choice = st.selectbox(
+        "Hazır Amasya Örnek Güftesi Seçin (veya aşağıya kendi türkü sözünüzü yapıştırın)",
+        options=["Mevcut Metni Koru"] + list(amasya_samples.keys()),
+    )
+    if preset_choice != "Mevcut Metni Koru":
+        st.session_state.lyrics_text = amasya_samples[preset_choice]
+
+    lyrics_input = st.text_area(
+        "Türkü Güftesi (Öykü/açıklama kısımları yerine doğrudan analiz edilecek güfteyi girin)",
+        value=st.session_state.lyrics_text,
+        height=135,
+    )
     st.session_state.lyrics_text = lyrics_input
 
     words_ctx = extract_words_with_context(lyrics_input)
 
     col_a, col_b = st.columns([1, 2])
-    if col_a.button("Kural Önerilerini Toplu Onayla", use_container_width=True):
+    if col_a.button("Amasya Kural Önerilerini Onayla", use_container_width=True):
         for w_order, _, w_str, _ in words_ctx:
-            sugg_t, _, _ = classify_word_academically(w_str, st.session_state.academic_codebook)
+            sugg_t, _, _ = classify_word_amasya(w_str, st.session_state.amasya_codebook)
             key = f"{w_order}:{normalize_tr_word(w_str)}"
             st.session_state.approved_themes[key] = sugg_t
-            st.session_state[f"app_sel_{w_order}_{normalize_tr_word(w_str)}"] = sugg_t
+            st.session_state[f"am_sel_{w_order}_{normalize_tr_word(w_str)}"] = sugg_t
         st.rerun()
 
-    only_coded_themes = col_b.checkbox(
+    only_thematic = col_b.checkbox(
         "Tablo ve grafiklerde yalnızca kodlanmış temaları göster (Tema Dışı ve Kodlanmamış hariç)",
         value=False,
     )
@@ -857,9 +897,9 @@ try:
     if words_ctx:
         grid_cols = st.columns(3)
         for idx, (w_order, line_no, w_str, line_ctx) in enumerate(words_ctx):
-            sugg_t, rule_reason, _ = classify_word_academically(w_str, st.session_state.academic_codebook)
+            sugg_t, rule_reason, _ = classify_word_amasya(w_str, st.session_state.amasya_codebook)
             key = f"{w_order}:{normalize_tr_word(w_str)}"
-            w_key = f"app_sel_{w_order}_{normalize_tr_word(w_str)}"
+            w_key = f"am_sel_{w_order}_{normalize_tr_word(w_str)}"
             curr_val = st.session_state.approved_themes.get(key, sugg_t)
             if w_key not in st.session_state and curr_val in theme_options:
                 st.session_state[w_key] = curr_val
@@ -878,14 +918,14 @@ try:
         enriched,
         makam_profile=active_profile,
         full_library=full_library,
-        codebook=st.session_state.academic_codebook,
+        codebook=st.session_state.amasya_codebook,
         approved_map=st.session_state.approved_themes,
         window_mode=window_mode,
         search_all_library=search_all_library,
     )
 
     if mazmun_warnings:
-        st.markdown("**Çok Anlamlılık / Mazmun Bağlam Uyarıları:**")
+        st.markdown("**Amasya Korpusu Çok Anlamlılık / Mazmun Bağlam Notları:**")
         for mw in mazmun_warnings:
             st.caption(f"• {mw}")
 
@@ -894,8 +934,8 @@ try:
 
     if not df_contour.empty:
         view_df = df_contour.copy()
-        if only_coded_themes:
-            excluded = {"Tema Dışı (Kısa/İşlevsel)", "Kodlanmamış (Aday Sözcük)"}
+        if only_thematic:
+            excluded = {"Tema Dışı (Ünlem / İşlevsel)", "Kodlanmamış (Amasya Aday Sözcük)"}
             view_df = view_df[~view_df["Onaylanan Tema"].isin(excluded)].reset_index(drop=True)
 
         if view_df.empty:
@@ -929,7 +969,7 @@ try:
                 ]
                 st.dataframe(view_df[p_cols], use_container_width=True, hide_index=True)
 
-            with st.expander("Kodlama Gerekçesi, Dize Bağlamı ve Kalıp Ayrıntıları"):
+            with st.expander("Kodlama Gerekçesi, Dize Bağlamı ve Dörtlü/Beşli Analiz Notları"):
                 st.dataframe(
                     view_df[
                         [
@@ -937,7 +977,7 @@ try:
                             "Dize Bağlamı",
                             "Onaylanan Tema",
                             "Kodlama Kuralı",
-                            "Doğrulama Durumu",
+                            "Doğrulama",
                             "Dörtlü / Beşli",
                             "Kalıp Notu",
                         ]
@@ -952,7 +992,7 @@ try:
                 st.line_chart(view_df.set_index("Kelime")[["Ortalama MIDI", "Genişlik (Yarım Ton)"]], use_container_width=True)
 
             with g2:
-                st.markdown("**Temalara Göre Ortalama MIDI ve Dörtlü/Beşli Uyumu (%)**")
+                st.markdown("**Amasya Temalarına Göre Ortalama MIDI ve Kalıp Uyumu (%)**")
                 t_sum = (
                     view_df.groupby("Onaylanan Tema", as_index=False)
                     .agg(
@@ -966,22 +1006,24 @@ try:
                 st.dataframe(t_sum, use_container_width=True, hide_index=True)
 
             st.download_button(
-                label="Analiz Tablosunu CSV Olarak İndir",
+                label="Amasya Analiz Tablosunu CSV Olarak İndir",
                 data=view_df.to_csv(index=False).encode("utf-8-sig"),
-                file_name=f"turku_analiz_{active_profile.name.lower()}.csv",
+                file_name=f"amasya_turku_analiz_{active_profile.name.lower()}.csv",
                 mime="text/csv",
             )
 
-        with st.expander("📄 Makale / Rapor İçin Taslak Yöntem Metni"):
-            manual_edits = int((df_contour["Doğrulama Durumu"] != "Kural Önerisi Korundu").sum())
-            method_text = (
-                f"Çalışmada güfte metni nitel içerik analizi kodlama kitabına (codebook) göre ön-sınıflandırılmış, "
-                f"işlevsel sözcükler ayrıştırılmış ve çok anlamlı/mazmun içeren sözcükler dize bağlamı eşliğinde "
-                f"araştırmacı doğrulamasından geçirilmiştir (toplam {len(df_contour)} sözcük, {manual_edits} araştırmacı müdahalesi/kodlaması). "
-                f"Ezgisel kontur ve {window_mode.lower()} kapsamında {active_profile.name} makamının tanımlı dörtlü ve beşli kalıplarıyla "
-                f"aralık/genişlik eşleşmesi birlikte değerlendirilmiştir."
+        with st.expander("📄 Makale / Tez İçin Yöntem Taslağı (Amasya Korpusu)"):
+            manual_cnt = int((df_contour["Doğrulama"] != "Amasya Kuralı Korundu").sum())
+            method_txt = (
+                f"Çalışmanın tematik sözlüğü ve kodlama kitabı, Amasya yöresi TRT repertuvarındaki 48 metinden "
+                f"türetilen altı tematik kategoriye (Sevgi, Naz ve Kavuşma; Ayrılık, Gurbet ve Hasret; Doğa, Mevsim ve Mekân; "
+                f"Tasavvuf, İnanç ve Öğüt; Coğrafya, Yerleşim ve Tarih; Gelenek, Töre ve Yaşam) göre yapılandırılmıştır. "
+                f"Ünlem, bağlantı ve işlevsel sözcükler ayrıştırıldıktan sonra sözcükler dize bağlamı ve mazmun notlarıyla "
+                f"araştırmacı doğrulamasından geçirilmiş (toplam {len(df_contour)} sözcük, {manual_cnt} araştırmacı müdahalesi); "
+                f"seçilen {active_profile.name} makamı çerçevesinde ({window_mode.lower()}) ezgisel kontur ve dörtlü/beşli kalıp "
+                f"eşleşmeleri birlikte analiz edilmiştir."
             )
-            st.code(method_text, language=None)
+            st.code(method_txt, language=None)
     else:
         st.info("Analiz edilecek en az iki harfli bir sözcük girin.")
 

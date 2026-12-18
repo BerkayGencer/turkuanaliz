@@ -1,20 +1,34 @@
 from __future__ import annotations
 
-import json
+import math
 import re
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass, field
+from collections import Counter
+from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
 import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
 import streamlit as st
 
 st.set_page_config(
-    page_title="TürküAnaliz — 48 Amasya Türküsü, Ses Grafiği, Makam & Kontur",
+    page_title="TürküAnaliz — Akademik Tematik Kelime Konturu & Makam",
     page_icon="🎵",
     layout="wide",
 )
+
+STOPWORDS_TR = {
+    "ve", "ile", "de", "da", "ki", "bir", "bu", "şu", "o", "ben", "sen", "biz", "siz", "onlar",
+    "için", "gibi", "kadar", "diye", "ama", "ancak", "hem", "ya", "ey", "ah", "aman", "of", "uf",
+    "leyli", "can", "yarim", "var", "yok", "olan", "oldu", "olur", "dedi", "geldi", "gitti",
+    "bana", "sana", "beni", "seni", "çok", "daha", "en", "her", "hiç", "mi", "mı", "mu", "mü",
+    "ne", "nasıl", "neden", "nerede", "üzere", "üzerine", "tarafında", "eden", "ettim",
+}
+
+VOWELS_TR = set("aeıioöuüâîû")
+NOTE_NAMES_TR = ["Do", "Do#", "Re", "Re#", "Mi", "Fa", "Fa#", "Sol", "Sol#", "La", "La#", "Si"]
+STEP_TO_SEMITONE = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 
 
 @dataclass
@@ -23,88 +37,92 @@ class NoteEvent:
     pitch_name: str
     onset: float
     duration: float
-    beat_strength: float = 1.0
-    interval_from_prev: Optional[float] = None
     lyric: str = ""
     alter_semitones: float = 0.0
     cents_offset: float = 0.0
 
 
 @dataclass
-class TetrachordPentachordDef:
-    name: str
-    category: str
-    midi_steps: List[int]
-    span_semitones: int
-    tr_interval_hint: str
-    aeu_formula: str = ""
+class AcademicThemeSchema:
+    theme: str
+    framework: str
+    seeds: List[str]
+    inclusion: str
+    exclusion: str
 
 
-@dataclass
-class MakamProfile:
-    name: str
-    default_tonic_midi: int
-    default_tonic_name: str
-    patterns: List[TetrachordPentachordDef]
+def tr_lower(text: str) -> str:
+    text = text.replace("İ", "i").replace("I", "ı")
+    return text.lower()
 
 
-@dataclass
-class AmasyaThemeRule:
-    theme_name: str
-    stems: List[str]
-    definition: str
+def tokenize_tr(text: str) -> List[str]:
+    cleaned = re.sub(r"[^\wçğıöşüâîû'\-]", " ", tr_lower(text or ""))
+    tokens = []
+    for raw in cleaned.split():
+        tok = raw.strip("'-")
+        if len(tok) < 2 or tok in STOPWORDS_TR:
+            continue
+        tokens.append(tok)
+    return tokens
 
 
-NOTE_NAMES_TR = ["Do", "Do#", "Re", "Re#", "Mi", "Fa", "Fa#", "Sol", "Sol#", "La", "La#", "Si"]
-STEP_TO_SEMITONE = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
-VOWELS_TR = set("aeıioöuüâîû")
-
-
-def midi_to_tr_name(midi_val: float, alter_semitones: float = 0.0) -> str:
-    m_int = int(round(midi_val))
-    octave = (m_int // 12) - 1
-    pc = m_int % 12
-    base = f"{NOTE_NAMES_TR[pc]}{octave}"
-    if abs(alter_semitones % 1.0) > 1e-3:
-        cents = int(round(alter_semitones * 100))
-        sign = "+" if cents > 0 else ""
-        return f"{base} ({sign}{cents}c)"
+def stem_tr_heuristic(tok: str) -> str:
+    # Hafif, şeffaf kural tabanlı Türkçe gövdeleme (akademik denetlenebilirlik için)
+    suffixes = [
+        "larından", "lerinden", " larından", "lerinden", "larımız", "lerimiz",
+        " larımız", "lerimiz", "daki", "deki", "taki", "teki",
+        "ların", "lerin", "ının", "inin", "unun", "ünün",
+        "ları", "leri", "lar", "ler", "dan", "den", "tan", "ten",
+        "ıma", "ime", "ımı", "imi", "uma", "üme", "umu", "ümü",
+        "ım", "im", "um", "üm", "da", "de", "ta", "te", "ya", "ye",
+    ]
+    base = tok
+    for suf in sorted(suffixes, key=len, reverse=True):
+        suf_clean = suf.strip()
+        if len(base) > len(suf_clean) + 2 and base.endswith(suf_clean):
+            base = base[: -len(suf_clean)]
+            break
     return base
 
 
-def build_dortlu_besli_library() -> Dict[str, TetrachordPentachordDef]:
-    return {
-        "Uşşak Dörtlüsü": TetrachordPentachordDef("Uşşak Dörtlüsü", "Dörtlü", [2, 1, 2], 5, "K. Mücenneb + Sadece + Tanini", "K - S - T"),
-        "Hüseyni Beşlisi": TetrachordPentachordDef("Hüseyni Beşlisi", "Beşli", [2, 1, 2, 2], 7, "Uşşak dörtlüsü + Tam ses", "K - S - T - T"),
-        "Hicaz Dörtlüsü": TetrachordPentachordDef("Hicaz Dörtlüsü", "Dörtlü", [1, 3, 1], 5, "Sadece + Artık İkili + Bakiye", "S - A - B"),
-        "Hicaz Beşlisi": TetrachordPentachordDef("Hicaz Beşlisi", "Beşli", [1, 3, 1, 2], 7, "Hicaz dörtlüsü + Tam ses", "S - A - B - T"),
-        "Rast Dörtlüsü": TetrachordPentachordDef("Rast Dörtlüsü", "Dörtlü", [2, 2, 1], 5, "Tanini + K. Mücenneb + Sadece", "T - K - S"),
-        "Rast Beşlisi": TetrachordPentachordDef("Rast Beşlisi", "Beşli", [2, 2, 1, 2], 7, "Tanini + K. Mücenneb + Sadece + Tanini", "T - K - S - T"),
-        "Kürdî Dörtlüsü": TetrachordPentachordDef("Kürdî Dörtlüsü", "Dörtlü", [1, 2, 2], 5, "Bakiye + Tam + Tam", "B - T - T"),
-        "Buselik Dörtlüsü": TetrachordPentachordDef("Buselik Dörtlüsü", "Dörtlü", [2, 1, 2], 5, "Tam + Bakiye + Tam", "T - B - T"),
-        "Saba Dörtlüsü": TetrachordPentachordDef("Saba Dörtlüsü", "Dörtlü", [2, 1, 1], 4, "K. Mücenneb + Sadece + Bakiye", "K - S - B"),
-        "Segâh Dörtlüsü": TetrachordPentachordDef("Segâh Dörtlüsü", "Dörtlü", [1, 2, 2], 5, "Segâh eksenli dörtlü (koma duyarlı)", "S - T - K"),
-    }
-
-
-def build_makam_catalog() -> Dict[str, MakamProfile]:
-    lib = build_dortlu_besli_library()
-    return {
-        "Uşşak": MakamProfile("Uşşak", 69, "La4 (dügâh)", [lib["Uşşak Dörtlüsü"], lib["Hüseyni Beşlisi"], lib["Saba Dörtlüsü"]]),
-        "Hüseyni": MakamProfile("Hüseyni", 69, "La4 (dügâh)", [lib["Hüseyni Beşlisi"], lib["Uşşak Dörtlüsü"]]),
-        "Hicaz": MakamProfile("Hicaz", 69, "La4 (dügâh)", [lib["Hicaz Dörtlüsü"], lib["Hicaz Beşlisi"]]),
-        "Rast": MakamProfile("Rast", 67, "Sol4 (rast)", [lib["Rast Beşlisi"], lib["Rast Dörtlüsü"], lib["Segâh Dörtlüsü"]]),
-        "Kürdi": MakamProfile("Kürdi", 69, "La4 (dügâh)", [lib["Kürdî Dörtlüsü"], lib["Buselik Dörtlüsü"]]),
-    }
-
-
-def build_amasya_theme_rules() -> List[AmasyaThemeRule]:
+def build_academic_schemas() -> List[AcademicThemeSchema]:
     return [
-        AmasyaThemeRule("Aşk, Ayrılık ve Hasret", ["sevda", "yar", "yarim", "hasret", "ayrılık", "gurbet", "ağla", "gönül", "canan", "efkar", "zar", "mecnun", "dert"], "Özlem, gurbet ve ayrılık."),
-        AmasyaThemeRule("Tören, Kına ve Toplumsal Bellek", ["kına", "düğün", "gelin", "ağıt", "semah", "halay", "haley", "nikah", "melek", "bayram", "oyun", "bindallı"], "Kına, düğün, semah ve ritüeller."),
-        AmasyaThemeRule("Doğa, Mekân ve Yerel İmgelem", ["dağ", "ırmak", "kızılırmak", "bahçe", "bahça", "pınar", "yayla", "selvi", "çınar", "söğüt", "gül", "lale", "amasya", "zile", "suluova", "merzifon", "fodullu", "tokat", "suvaz", "helvacı", "çakallar"], "Coğrafya ve doğa imgeleri."),
-        AmasyaThemeRule("Dinî, Tasavvufi ve Ahlaki Öğüt", ["hak", "allah", "nida", "adem", "havva", "mevla", "dua", "sabır", "nasihat", "arif", "pir", "eren", "imam", "cennet", "iman", "eyub", "musa", "isa"], "İnanç, hikmet ve öğüt."),
-        AmasyaThemeRule("Mizah, Gündelik Yaşam ve Tarih", ["kahve", "bulgur", "kömür", "elma", "armut", "üzüm", "nar", "kaynana", "koca", "asker", "atatürk", "türkiye", "soku", "halı", "kilim", "testi", "değirmen"], "Gündelik yaşam ve tarih."),
+        AcademicThemeSchema(
+            theme="Aşk, Ayrılık ve Hasret",
+            framework="Lirik Halk Şiiri / Ayrılık-Vuslat İzleği",
+            seeds=["sevda", "yar", "hasret", "ayrılık", "gurbet", "ağla", "gönül", "canan", "efkar", "zar", "mecnun", "dert", "küs", "naz"],
+            inclusion="Birincil güftede özlem, vuslat, sitem veya ayrılık bildiren ad/eylem gövdeleri.",
+            exclusion="corpus_note içindeki sözlük, öykü ve derleme notları.",
+        ),
+        AcademicThemeSchema(
+            theme="Tören, Kına ve Toplumsal Bellek",
+            framework="İşlevsel Halkbilimi (Rite of Passage)",
+            seeds=["kına", "düğün", "gelin", "ağıt", "semah", "halay", "haley", "nikah", "melek", "bayram", "oyun", "bindallı", "güveyi"],
+            inclusion="Geçiş törenleri, düğün/kına pratikleri ve kolektif icra terimleri.",
+            exclusion="Dipnot ve künye açıklamaları.",
+        ),
+        AcademicThemeSchema(
+            theme="Doğa, Mekân ve Yerel İmgelem",
+            framework="Ekoeleştiri & Yerel Coğrafya Göstergebilimi",
+            seeds=["dağ", "ırmak", "kızılırmak", "bahçe", "bahça", "pınar", "yayla", "selvi", "çınar", "söğüt", "gül", "lale", "amasya", "zile", "suluova", "merzifon", "fodullu", "tokat", "suvaz", "helvacı", "çakallar", "köy", "yol"],
+            inclusion="Peyzaj, flora/fauna ve Amasya/çevre yer adları.",
+            exclusion="Sadece üstveride geçen yöre etiketleri.",
+        ),
+        AcademicThemeSchema(
+            theme="Dinî, Tasavvufi ve Ahlaki Öğüt",
+            framework="Tekke-Alevi/Bektaşi Mazmun & Hikmet Geleneği",
+            seeds=["hak", "allah", "nida", "adem", "havva", "mevla", "dua", "sabır", "nasihat", "arif", "pir", "eren", "imam", "cennet", "iman", "eyub", "musa", "isa", "kamil"],
+            inclusion="İlahi hitap, nefes/deyiş mazmunları ve ahlaki öğüt sözcükleri.",
+            exclusion="Tarihsel/editoryal açıklama metinleri.",
+        ),
+        AcademicThemeSchema(
+            theme="Mizah, Gündelik Yaşam ve Tarih",
+            framework="Gündelik Hayat Sosyolojisi & Taşlama",
+            seeds=["kahve", "bulgur", "kömür", "elma", "armut", "üzüm", "nar", "kaynana", "koca", "asker", "atatürk", "türkiye", "soku", "halı", "kilim", "testi", "değirmen", "çarşı"],
+            inclusion="Mutfak/ev eşyası, taşlama, aile rolleri ve tarihsel göndermeler.",
+            exclusion="Açıklama notları.",
+        ),
     ]
 
 
@@ -114,7 +132,7 @@ RAW_CORPUS_48_ENTRIES: List[Tuple[int, str, Optional[str], str, str]] = [
     (3, "AMASYA'NIN DAĞLARI", None, "AMASYA'NIN DAĞLARI ÜZÜMLÜDÜR BAĞLARI HAYDİ CİMDALLI KIZLAR GİYER BİNDALLI GÖNÜL GÜZELE BAĞLI", "İLVANLI: Gösterişli, süslü"),
     (4, "AMASYALI ZİLELİ PINARLARI LÜLELİ", None, "AMASYALI ZİLELİ PINARLARI LÜLELİ PINARA BİR KIZ GELMİŞ ELİ KOLU KINALI YAR ELMA ARMUT ÜZÜM", ""),
     (5, "BAHÇEYE GETİRDİ BİR CANAN BİZİ", None, "BAHÇEYE GETİRDİ BİR CANAN BİZİ GÜLLERİ SERHOŞ SELVİNİN DALLARI YAREN DOST", "CANAN: Sevgili | BAD-I SABA: Sabah yeli"),
-    (6, "BANA CEVREYLEYİP GEYİP DOKUNMA", None, "BANA CEVREYLEYİP DOKUNMA GÜL YERİNE DİKENLERİ SOKUNMA GONCA GÜLLER SU İÇME", "CEVREYLEMEK: Sıkıntıya sokmak"),
+    (6, "BANA CEVREYLEYİP GEYİP DOKUNMA", None, "BANA CEVREYLEYİP GEYİP DOKUNMA GÜL YERİNE DİKENLERİ SOKUNMA GONCA GÜLLER SU İÇME", "CEVREYLEMEK: Sıkıntıya sokmak"),
     (7, "BEN BİR ÇAKI BIÇAĞIM", None, "BEN BİR ÇAKI BIÇAĞIM SEVDAN BİR YEŞİL İPEK ELMA ATTIM NAR GELDİ DAR SOKAKTAN YAR GELDİ", ""),
     (8, "BEN DE ÇIKTIM FODULLU'NUN ÜSTÜNE", None, "BEN DE ÇIKTIM FODULLU'NUN ÜSTÜNE PUNAR ÜSTÜNE SU GÖNDER YAYLALARA GÖÇERİM", "MEHEL: Yer | GUBUR: Tabanca"),
     (9, "BUGÜN BENİM EFKARIM VAR ZARIM VAR", None, "BUGÜN BENİM EFKARIM VAR ZARIM VAR CANANI ELDEN ALDIRDIM DUMANLI DAĞLAR GÜZ AYLARI", "ÖYKÜ: Muammer Badem (Özlemi) anlatısı."),
@@ -160,26 +178,92 @@ RAW_CORPUS_48_ENTRIES: List[Tuple[int, str, Optional[str], str, str]] = [
 ]
 
 
-def analyze_lyrics_themes_and_sounds(text: str, rules: List[AmasyaThemeRule]) -> Tuple[List[Dict[str, object]], Dict[str, int], Dict[str, int]]:
-    lowered = (text or "").lower()
-    theme_hits: List[Dict[str, object]] = []
-    word_counts: Dict[str, int] = {}
+def compute_corpus_idf(entries: List[Tuple[int, str, Optional[str], str, str]]) -> Dict[str, float]:
+    n_docs = len(entries)
+    df_counter: Counter = Counter()
+    for _, _, _, lyrics, _ in entries:
+        stems = {stem_tr_heuristic(t) for t in tokenize_tr(lyrics)}
+        for s in stems:
+            df_counter[s] += 1
+    return {term: math.log((1 + n_docs) / (1 + df)) + 1.0 for term, df in df_counter.items()}
 
-    for rule in rules:
-        matched_stems: List[str] = []
-        for stem in rule.stems:
-            matches = re.findall(rf"(?<!\w){re.escape(stem.lower())}\w*", lowered)
-            if matches:
-                matched_stems.append(stem)
-                word_counts[stem] = word_counts.get(stem, 0) + len(matches)
-        if matched_stems:
-            theme_hits.append({"tema": rule.theme_name, "kokler": matched_stems, "skor": sum(word_counts[s] for s in matched_stems)})
 
-    letters = [ch for ch in lowered if ch.isalpha()]
-    vowels = sum(1 for ch in letters if ch in VOWELS_TR)
-    consonants = len(letters) - vowels
-    sound_stats = {"Ünlü (Sesli)": vowels, "Ünsüz (Sessiz)": consonants}
-    return theme_hits, word_counts, sound_stats
+def analyze_song_academic(
+    lyrics: str,
+    schemas: List[AcademicThemeSchema],
+    idf: Dict[str, float],
+) -> Tuple[pd.DataFrame, List[Dict[str, object]], List[Dict[str, object]]]:
+    lines = [ln.strip() for ln in (lyrics or "").splitlines() if ln.strip()]
+    n_lines = max(1, len(lines))
+
+    all_tokens = tokenize_tr(lyrics)
+    stem_counts = Counter(stem_tr_heuristic(t) for t in all_tokens)
+    surface_by_stem: Dict[str, Counter] = {}
+    for tok in all_tokens:
+        st_val = stem_tr_heuristic(tok)
+        surface_by_stem.setdefault(st_val, Counter())[tok] += 1
+
+    seed_to_themes: Dict[str, List[str]] = {}
+    for sc in schemas:
+        for sd in sc.seeds:
+            seed_to_themes.setdefault(stem_tr_heuristic(sd), []).append(sc.theme)
+
+    # Kelime bazlı kontur verisi (normalize dize konumu: 0.0 -> 1.0)
+    contour_points: List[Dict[str, object]] = []
+    word_line_positions: Dict[str, List[float]] = {}
+
+    rows = []
+    theme_summary: List[Dict[str, object]] = []
+    theme_scores: Counter = Counter()
+
+    for st_val, tf in stem_counts.items():
+        matched_themes = []
+        for sc in schemas:
+            if any(st_val.startswith(stem_tr_heuristic(sd)) or stem_tr_heuristic(sd).startswith(st_val) for sd in sc.seeds):
+                matched_themes.append(sc.theme)
+        # Tümevarımsal öne çıkma (TF-IDF)
+        tfidf = tf * idf.get(st_val, 1.0)
+        theory_boost = 1.35 if matched_themes else 1.0
+        salience = round(tfidf * theory_boost, 3)
+
+        top_surface = surface_by_stem[st_val].most_common(1)[0][0]
+        rows.append({
+            "Kelime (Yüzey)": top_surface,
+            "Gövde": st_val,
+            "TF": tf,
+            "IDF": round(idf.get(st_val, 1.0), 3),
+            "Salience": salience,
+            "Tema": ", ".join(matched_themes) if matched_themes else "Tümevarımsal Anahtar",
+            "Dayanak": "Kuram + TF-IDF" if matched_themes else "TF-IDF (Külliyat-Özgün)",
+        })
+        for th in matched_themes:
+            theme_scores[th] += salience
+
+    for idx, ln in enumerate(lines):
+        pos = idx / max(1, n_lines - 1) if n_lines > 1 else 0.5
+        ln_tokens = tokenize_tr(ln)
+        for tok in ln_tokens:
+            st_val = stem_tr_heuristic(tok)
+            if st_val in stem_counts:
+                word_line_positions.setdefault(st_val, []).append(pos)
+                contour_points.append({"dize": idx + 1, "pos": pos, "govde": st_val, "kelime": tok})
+
+    df_words = pd.DataFrame(rows).sort_values(["Salience", "TF"], ascending=False).reset_index(drop=True)
+    for sc in schemas:
+        sc_hits = df_words[df_words["Tema"].str.contains(sc.theme, na=False)]
+        if not sc_hits.empty:
+            theme_summary.append({
+                "Tema": sc.theme,
+                "Kuramsal Çerçeve": sc.framework,
+                "Skor": round(float(sc_hits["Salience"].sum()), 2),
+                "Kelimeler": ", ".join(sc_hits["Kelime (Yüzey)"].head(6).tolist()),
+            })
+
+    # Kontur tablosunu gövde ortalamasıyla zenginleştir
+    pos_map = {k: float(np.mean(v)) for k, v in word_line_positions.items()}
+    if not df_words.empty:
+        df_words["Ort. Konum (0-1)"] = df_words["Gövde"].map(lambda g: round(pos_map.get(g, 0.5), 2))
+    return df_words, theme_summary, contour_points
 
 
 def parse_musicxml_bytes(xml_bytes: bytes) -> Tuple[List[NoteEvent], Optional[str], Dict[str, object]]:
@@ -189,13 +273,10 @@ def parse_musicxml_bytes(xml_bytes: bytes) -> Tuple[List[NoteEvent], Optional[st
     part = root.find(".//part")
     if part is None:
         raise ValueError("MusicXML dosyasında <part> bulunamadı.")
-
     notes: List[NoteEvent] = []
     onset = 0.0
     divisions = 1.0
-    rest_measures = 0
-    key_alters: List[str] = []
-
+    coma_notes = 0
     for measure in part.findall("measure"):
         div_el = measure.find("attributes/divisions")
         if div_el is not None and div_el.text:
@@ -203,189 +284,132 @@ def parse_musicxml_bytes(xml_bytes: bytes) -> Tuple[List[NoteEvent], Optional[st
                 divisions = max(1.0, float(div_el.text.strip()))
             except ValueError:
                 pass
-        for key_el in measure.findall("attributes/key"):
-            ks, ka = key_el.find("key-step"), key_el.find("key-alter")
-            if ks is not None and ka is not None and ks.text and ka.text:
-                key_alters.append(f"{ks.text.strip()}:{ka.text.strip()}")
-        if measure.find("note/rest[@measure='yes']") is not None:
-            rest_measures += 1
-
         for child in list(measure):
-            if child.tag != "note":
+            if child.tag != "note" or child.find("rest") is not None:
+                if child.tag == "note":
+                    d_el = child.find("duration")
+                    onset += max(0.05, float(d_el.text.strip()) / divisions) if (d_el is not None and d_el.text) else 1.0
                 continue
-            is_rest = child.find("rest") is not None
-            dur_el = child.find("duration")
-            q_dur = max(0.05, float(dur_el.text.strip()) / divisions) if (dur_el is not None and dur_el.text) else 1.0
-            lyrics = [t.text.strip() for ly in child.findall("lyric") for t in [ly.find("text")] if t is not None and t.text and t.text.strip()]
-            if not is_rest:
-                pitch_el = child.find("pitch")
-                if pitch_el is not None:
-                    step_el, oct_el, alt_el = pitch_el.find("step"), pitch_el.find("octave"), pitch_el.find("alter")
-                    if step_el is not None and oct_el is not None and step_el.text and oct_el.text:
-                        step = step_el.text.strip().upper()
-                        octave = int(oct_el.text.strip())
-                        alter = float(alt_el.text.strip()) if (alt_el is not None and alt_el.text) else 0.0
-                        midi_val = (octave + 1) * 12 + STEP_TO_SEMITONE.get(step, 0) + alter
-                        prev_midi = notes[-1].pitch_midi if notes else None
-                        notes.append(
-                            NoteEvent(
-                                pitch_midi=midi_val,
-                                pitch_name=midi_to_tr_name(midi_val, alter),
-                                onset=round(onset, 3),
-                                duration=round(q_dur, 3),
-                                interval_from_prev=round(midi_val - prev_midi, 3) if prev_midi is not None else None,
-                                lyric=" ".join(lyrics),
-                                alter_semitones=alter,
-                                cents_offset=round(alter * 100.0, 1),
-                            )
-                        )
+            d_el = child.find("duration")
+            q_dur = max(0.05, float(d_el.text.strip()) / divisions) if (d_el is not None and d_el.text) else 1.0
+            p_el = child.find("pitch")
+            if p_el is not None:
+                step_el, oct_el, alt_el = p_el.find("step"), p_el.find("octave"), p_el.find("alter")
+                if step_el is not None and oct_el is not None and step_el.text and oct_el.text:
+                    step = step_el.text.strip().upper()
+                    octv = int(oct_el.text.strip())
+                    alter = float(alt_el.text.strip()) if (alt_el is not None and alt_el.text) else 0.0
+                    if abs(alter % 1.0) > 1e-3:
+                        coma_notes += 1
+                    midi_val = (octv + 1) * 12 + STEP_TO_SEMITONE.get(step, 0) + alter
+                    notes.append(NoteEvent(midi_val, f"{NOTE_NAMES_TR[int(round(midi_val))%12]}{octv}", round(onset, 3), round(q_dur, 3), alter_semitones=alter, cents_offset=round(alter * 100, 1)))
             onset += q_dur
-
-    if not notes:
-        raise ValueError("MusicXML dosyasında nota bulunamadı.")
-    meta = {
-        "total_measures": len(part.findall("measure")),
-        "rest_measures": rest_measures,
-        "key_alters": key_alters,
-        "coma_notes": sum(1 for n in notes if abs(n.alter_semitones % 1.0) > 1e-3),
-    }
-    return notes, title, meta
-
-
-def match_patterns(notes: List[NoteEvent], catalog: Dict[str, MakamProfile]) -> List[Dict[str, object]]:
-    midis = [int(round(n.pitch_midi)) for n in notes]
-    span = max(midis) - min(midis)
-    steps = [abs(midis[i] - midis[i - 1]) for i in range(1, len(midis)) if abs(midis[i] - midis[i - 1]) > 0]
-    has_coma = any(abs(n.alter_semitones % 1.0) > 1e-3 for n in notes)
-
-    results = []
-    for makam_name, profile in catalog.items():
-        for pat in profile.patterns:
-            span_s = max(0.0, 1.0 - abs(span - pat.span_semitones) / 5.0)
-            seq_s = (sum(1 for s in steps if s in pat.midi_steps) / len(steps)) if steps else 0.0
-            pct = int(round((0.55 * span_s + 0.45 * seq_s) * 100))
-            results.append({
-                "Makam": makam_name,
-                "Kalıp": pat.name,
-                "Tür": pat.category,
-                "AEU": pat.aeu_formula,
-                "Uyum (%)": pct,
-                "Koma Notu": "12-TET yaklaşık (koma var)" if has_coma else "12-TET",
-            })
-    return sorted(results, key=lambda x: x["Uyum (%)"], reverse=True)[:5]
+    return notes, title, {"notes_count": len(notes), "coma_notes": coma_notes}
 
 
 # ---------------- ARAYÜZ ----------------
-st.title("🎵 TürküAnaliz — 48 Amasya Türküsü Seçici, Ses Grafiği, Makam ve Kontur")
+st.title("🎵 TürküAnaliz — Akademik Tematik Kelime Tespiti, Kontur & Makam")
 
-rules = build_amasya_theme_rules()
-catalog = build_makam_catalog()
+schemas = build_academic_schemas()
+idf_map = compute_corpus_idf(RAW_CORPUS_48_ENTRIES)
 corpus_df = pd.DataFrame(
     [{"sira": s, "eser_adi": t, "makam_kaydi": m, "lyrics": l, "corpus_note": n} for s, t, m, l, n in RAW_CORPUS_48_ENTRIES]
 )
 
 with st.sidebar:
-    uploaded_xml = st.file_uploader("MusicXML (.xml / .musicxml) Yükle", type=["xml", "musicxml"])
-    theme_filter = st.multiselect("Tema Filtresi", [r.theme_name for r in rules])
-    search_q = st.text_input("Listede Ara (No / Ad / Güfte)").strip().lower()
+    theme_filter = st.multiselect("Kuramsal Tema Filtresi", [s.theme for s in schemas])
+    search_q = st.text_input("Türkü Ara (No / Ad / Güfte)").strip().lower()
+    uploaded_xml = st.file_uploader("MusicXML (.xml / .musicxml)", type=["xml", "musicxml"])
 
 filtered_rows = []
-for _, row in corpus_df.iterrows():
-    hits, _, _ = analyze_lyrics_themes_and_sounds(str(row["lyrics"]), rules)
-    themes = [h["tema"] for h in hits]
-    if theme_filter and not any(t in themes for t in theme_filter):
+for _, r in corpus_df.iterrows():
+    df_w, _, _ = analyze_song_academic(str(r["lyrics"]), schemas, idf_map)
+    themes_in_song = set(t.strip() for ts in df_w["Tema"].dropna() for t in str(ts).split(","))
+    if theme_filter and not any(th in themes_in_song for th in theme_filter):
         continue
-    if search_q and search_q not in str(row["sira"]) and search_q not in str(row["eser_adi"]).lower() and search_q not in str(row["lyrics"]).lower():
+    if search_q and search_q not in str(r["sira"]) and search_q not in str(r["eser_adi"]).lower() and search_q not in str(r["lyrics"]).lower():
         continue
-    filtered_rows.append(row)
+    filtered_rows.append(r)
 
-filtered_df = pd.DataFrame(filtered_rows) if filtered_rows else corpus_df.iloc[:0].copy()
+view_df = pd.DataFrame(filtered_rows) if filtered_rows else corpus_df.iloc[:0].copy()
 
-col_list, col_detail = st.columns([1.15, 1.85])
-
-with col_list:
-    st.subheader("48 Türkü Listesi")
-    if filtered_df.empty:
-        st.warning("Filtreye uyan türkü bulunamadı.")
-        selected_row = corpus_df.iloc[0]
+left, right = st.columns([1.1, 2.1])
+with left:
+    st.subheader("48 Amasya Türküsü")
+    if view_df.empty:
+        st.warning("Filtreye uyan kayıt yok.")
+        selected = corpus_df.iloc[0]
     else:
-        options = [f"{int(r['sira'])}. {r['eser_adi']}" for _, r in filtered_df.iterrows()]
-        chosen_label = st.radio("Türkü Seçin", options, label_visibility="collapsed")
-        chosen_sira = int(chosen_label.split(".", 1)[0])
-        selected_row = filtered_df[filtered_df["sira"] == chosen_sira].iloc[0]
+        labels = [f"{int(r['sira'])}. {r['eser_adi']}" for _, r in view_df.iterrows()]
+        picked = st.radio("Türkü Seçin", labels, label_visibility="collapsed")
+        sira_no = int(picked.split(".", 1)[0])
+        selected = view_df[view_df["sira"] == sira_no].iloc[0]
 
-with col_detail:
-    st.subheader(f"{int(selected_row['sira'])}. {selected_row['eser_adi']}")
-    theme_hits, word_counts, sound_stats = analyze_lyrics_themes_and_sounds(str(selected_row["lyrics"]), rules)
+with right:
+    st.subheader(f"{int(selected['sira'])}. {selected['eser_adi']}")
+    makam_kaydi = selected["makam_kaydi"]
+    st.info(f"**Makamsal Yapı:** {makam_kaydi}" if makam_kaydi else "**Makamsal Yapı:** Kayıtlı makam yok (MusicXML ile sembolik eşleştirme yapılır).")
 
-    # 1. Makamsal Yapı
-    st.markdown("### 1. Makamsal Yapı")
-    makam_kaydi = selected_row["makam_kaydi"]
-    if makam_kaydi:
-        st.success(f"Kayıtlı Makam Yapısı: **{makam_kaydi}**")
-    else:
-        st.info("Bu türkü için külliyatta kayıtlı makam bilgisi yok; makamsal eşleşme yalnızca MusicXML yüklendiğinde hesaplanır.")
+    df_words, theme_summary, contour_points = analyze_song_academic(str(selected["lyrics"]), schemas, idf_map)
 
-    # 2. Tematik Kelimeler ve Ses Grafiği
-    st.markdown("### 2. Tespit Edilen Tematik Kelimeler ve Ses Grafiği")
-    if theme_hits:
-        st.write("**Temalar:** " + ", ".join(f"{h['tema']} ({', '.join(h['kokler'])})" for h in theme_hits))
-    else:
-        st.caption("Kök sözlüğünde doğrudan eşleşen tema bulunmadı.")
+    st.markdown("### 1. Akademik Tematik Kelime Tespiti & Ağırlık Grafiği")
+    if theme_summary:
+        st.dataframe(pd.DataFrame(theme_summary), use_container_width=True, hide_index=True)
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10, 3.3))
-    if word_counts:
-        top_words = sorted(word_counts.items(), key=lambda x: x[1], reverse=True)[:8]
-        ax1.barh([k for k, _ in top_words][::-1], [v for _, v in top_words][::-1], color="#2b6cb0")
-        ax1.set_title("Tematik Kelime/Kök Frekansı")
-        ax1.set_xlabel("Geçiş Sayısı")
-    else:
-        ax1.text(0.5, 0.5, "Eşleşen kök yok", ha="center", va="center")
-        ax1.set_title("Tematik Kelime/Kök Frekansı")
+    c_g1, c_g2 = st.columns(2)
+    with c_g1:
+        fig_s, ax_s = plt.subplots(figsize=(6.2, 3.6))
+        top_df = df_words.head(10).iloc[::-1]
+        ax_s.barh(top_df["Kelime (Yüzey)"], top_df["Salience"], color="#1d4ed8")
+        ax_s.set_title("Tematik Kelime Salience (TF-IDF × Kuram)")
+        ax_s.set_xlabel("Ağırlık Skoru")
+        plt.tight_layout()
+        st.pyplot(fig_s, clear_figure=True)
 
-    ax2.bar(list(sound_stats.keys()), list(sound_stats.values()), color=["#d97706", "#334155"])
-    ax2.set_title("Güfte Ses (Ünlü / Ünsüz) Dağılımı")
-    ax2.set_ylabel("Harf Sayısı")
-    plt.tight_layout()
-    st.pyplot(fig, clear_figure=True)
+    with c_g2:
+        fig_k, ax_k = plt.subplots(figsize=(6.2, 3.6))
+        if contour_points:
+            top_stems = set(df_words.head(8)["Gövde"].tolist())
+            pts = [p for p in contour_points if p["govde"] in top_stems]
+            y_labels = sorted({p["govde"] for p in pts})
+            y_idx = {k: i for i, k in enumerate(y_labels)}
+            ax_k.scatter([p["pos"] for p in pts], [y_idx[p["govde"]] for p in pts], c="#b45309", s=42)
+            ax_k.set_yticks(range(len(y_labels)))
+            ax_k.set_yticklabels(y_labels)
+            ax_k.set_xlim(-0.05, 1.05)
+            ax_k.set_xlabel("Dize İçi / Eser Boyu Normalize Konum (0→1)")
+            ax_k.set_title("Kelime Konum Konturu")
+        else:
+            ax_k.text(0.5, 0.5, "Kontur noktası yok", ha="center", va="center")
+        plt.tight_layout()
+        st.pyplot(fig_k, clear_figure=True)
 
-    # 3. Hesaplamalı Kontur
-    st.markdown("### 3. Hesaplamalı Kontur")
+    st.markdown("### 2. Tespit Edilen Kelimeler Tablosu (Kanıt & Konum)")
+    st.dataframe(df_words, use_container_width=True, hide_index=True)
+
+    st.markdown("### 3. Hesaplamalı Ezgi Konturu (MusicXML)")
     if uploaded_xml is not None:
         notes, xml_title, meta = parse_musicxml_bytes(uploaded_xml.getvalue())
-        st.caption(
-            f"Kaynak: {uploaded_xml.name} ({xml_title or '-'}) | Ölçü: {meta['total_measures']} "
-            f"(Boş: {meta['rest_measures']}) | Donanım Koma: {', '.join(meta['key_alters']) or 'Yok'} | Komalı Nota: {meta['coma_notes']}"
-        )
-        fig_c, ax_c = plt.subplots(figsize=(10, 3.4))
-        x_vals = [n.onset for n in notes]
-        y_vals = [n.pitch_midi for n in notes]
-        ax_c.plot(x_vals, y_vals, color="#0f766e", linewidth=1.6, label="MIDI Konturu")
-        coma_x = [n.onset for n in notes if abs(n.alter_semitones % 1.0) > 1e-3]
-        coma_y = [n.pitch_midi for n in notes if abs(n.alter_semitones % 1.0) > 1e-3]
-        if coma_x:
-            ax_c.scatter(coma_x, coma_y, color="#dc2626", s=26, zorder=4, label="Komalı Nota (<alter>)")
-        ax_c.set_xlabel("Zaman (Çeyrek Nota Birimi)")
-        ax_c.set_ylabel("MIDI Perde")
-        ax_c.set_title("Hesaplamalı Ezgi Konturu")
-        ax_c.legend(loc="best")
+        st.caption(f"Dosya: {uploaded_xml.name} ({xml_title or '-'}) | Nota: {meta['notes_count']} | Komalı Nota: {meta['coma_notes']}")
+        fig_m, ax_m = plt.subplots(figsize=(11, 3.0))
+        ax_m.plot([n.onset for n in notes], [n.pitch_midi for n in notes], color="#0f766e", linewidth=1.5)
+        ax_m.set_xlabel("Zaman (Çeyrek Nota)")
+        ax_m.set_ylabel("MIDI Perde")
+        ax_m.set_title("Sembolik Perde Konturu")
         plt.tight_layout()
-        st.pyplot(fig_c, clear_figure=True)
-
-        st.markdown("**Aday Dörtlü / Beşli Eşleşmeleri (12-TET Yaklaşık)**")
-        st.dataframe(pd.DataFrame(match_patterns(notes, catalog)), use_container_width=True, hide_index=True)
+        st.pyplot(fig_m, clear_figure=True)
     else:
-        lines = [ln.strip() for ln in str(selected_row["lyrics"]).splitlines() if ln.strip()]
-        line_lengths = [len(ln.split()) for ln in lines] or [0]
-        fig_p, ax_p = plt.subplots(figsize=(10, 2.4))
-        ax_p.plot(range(1, len(line_lengths) + 1), line_lengths, marker="o", color="#64748b")
-        ax_p.set_title("MusicXML Yok — Dize Uzunluğu Ön-Konturu (Yer Tutucu / Makamsal Kontur Değil)")
-        ax_p.set_xlabel("Dize No")
-        ax_p.set_ylabel("Sözcük Sayısı")
+        lines = [ln.strip() for ln in str(selected["lyrics"]).splitlines() if ln.strip()]
+        counts = [len(tokenize_tr(ln)) for ln in lines] or [0]
+        fig_l, ax_l = plt.subplots(figsize=(11, 2.4))
+        ax_l.plot(range(1, len(counts) + 1), counts, marker="o", color="#475569")
+        ax_l.set_title("Dize Bazlı İçerik Kelimesi Konturu (MusicXML Yüklenmedi)")
+        ax_l.set_xlabel("Dize No")
+        ax_l.set_ylabel("Anahtar Kelime Sayısı")
         plt.tight_layout()
-        st.pyplot(fig_p, clear_figure=True)
+        st.pyplot(fig_l, clear_figure=True)
 
-    with st.expander("Birincil Güfte (`lyrics`) ve İzole Not (`corpus_note`)", expanded=False):
-        c_a, c_b = st.columns(2)
-        c_a.text_area("lyrics", value=str(selected_row["lyrics"]), height=180, disabled=True)
-        c_b.text_area("corpus_note (analiz dışı)", value=str(selected_row["corpus_note"]) or "(Not yok)", height=180, disabled=True)
+    with st.expander("Birincil Güfte (`lyrics`) ve İzole Not (`corpus_note`)"):
+        e1, e2 = st.columns(2)
+        e1.text_area("lyrics", value=str(selected["lyrics"]), height=180, disabled=True)
+        e2.text_area("corpus_note (analiz dışı)", value=str(selected["corpus_note"]) or "(Not yok)", height=180, disabled=True)

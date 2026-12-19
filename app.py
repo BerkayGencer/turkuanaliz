@@ -1,1178 +1,810 @@
 
 from __future__ import annotations
 
+import io
 import re
-import json
 import unicodedata
 import xml.etree.ElementTree as ET
+from collections import Counter, defaultdict
+from pathlib import Path
 
-from collections import Counter
-from dataclasses import dataclass
-from typing import Optional
-
-import streamlit as st
 import pandas as pd
+import streamlit as st
 import matplotlib.pyplot as plt
 
 
 # =========================================================
-# 1. SAYFA AYARLARI
+# SAYFA AYARLARI
 # =========================================================
 
 st.set_page_config(
-    page_title="TürküAnaliz | Amasya Türküleri",
+    page_title="TürküAnaliz | Akademik Analiz Sistemi",
     page_icon="🎼",
     layout="wide"
 )
 
 st.title("🎼 TürküAnaliz")
 st.caption(
-    "Amasya Türkülerinde Akademik Tematik ve Makamsal Ezgi Analizi"
+    "Türk halk müziği eserlerinde kelime temelli tematik ve ezgisel analiz"
 )
 
 
 # =========================================================
-# 2. TÜRKÜ KÜTÜPHANESİ
+# ESER KÜTÜPHANESİ
+# Veri dosyası: songs_data.py
 # =========================================================
 
-SONG_DATA = [
-    ("Adem Havvayı Yarattı", "Hüseyni"),
-    ("Allah Allah Dedik Ata Bindirdik", "Hüseyni"),
-    ("Amasyanın Dağları", "Uşşak + Hicaz"),
-    ("Amasyalı Zileli", "Uşşak"),
-    ("Bahçeye Getirdi Bir Canan Bizi", "Hüseyni"),
-    ("Bana Cevreyleyip Geyip Dokunma", "Uşşak"),
-    ("Ben Bir Çakı Bıçağıyım", "Uşşak"),
-    ("Ben De Çıktım Fodullunun Üstüne", "Hüseyni"),
-    ("Bugün Benim Efkârım Var Zarım Var", "Hicaz"),
-    ("Bulguru Kaynatırlar", "Hüseyni"),
-    ("Çakallardan İner Vermiş Kömürü", "Bayati Şiraz"),
-    ("Çıktım Kavak Dalına", "Karciğar"),
-    ("Çıktım Yaylaları Gezdim", "Hüseyni"),
-    ("Dağdan Kestim Çınarı", "Gülizar"),
-    ("Dedem Beni Bir Bahçeye Gönderdi", "Hüseyni"),
-    ("Değirmen Önünde Bir Böyük Tarla", "Uşşak"),
-    ("Dem Be Dem Karşıma Gelen Bülbül", "Uşşak"),
-    ("Dostun Bahçasına Girsem", "Hüseyni"),
-    ("Eğlen Sana Bir Nasihat Edeyim", "Gülizar"),
-    ("Eşimden Ayrıldım Yamandır Halim", "Uşşak"),
-    ("Evleri Görünüyor", "Çargah"),
-    ("Evlerine Vardım Kapı Sürgülü", "Karciğar"),
-    ("Felek Şad Olacak Günün Görmedim", "Hüseyni"),
-    ("Geldiğiniz Evler Dolu Olsun Nurdan", "Hüseyni"),
-    ("Geline Bakın Geline", "Karciğar"),
-    ("Gelmiş İken Bu Elleri Gezerim", "Nikriz"),
-    ("Gidersen Göndereyim", "Hüseyni"),
-    ("Gidiyom Deme Bana", "Uşşak"),
-    ("Gökyüzünde Bölük Bölük Turnalar", "Hüseyni"),
-    ("Halay Çekin Düzülsün", "Karciğar"),
-    ("Hay Edüben Meydan Harman Başında Duran", "Hüseyni"),
-    ("İnce Çayır Biçilmez", "Hicaz"),
-    ("Kafunun Hitabı İzhar Olmadan", "Uşşak"),
-    ("Karşıdadır Evleri", "Hüseyni"),
-    ("Kız Pınar Başında Testi Doldurur", "Karciğar"),
-    ("Kilo Kilo Elmalar", "Rast"),
-    ("Mail Oldum Hub Cemale Bakmaya", "Muhalif"),
-    ("Meryem Suya Gidiyor", "Çargah + Bayati Şiraz"),
-    ("Pencerede Perde Ben", "Mahur"),
-    ("Pınarın Balına Taş Ben Olayım", "Hüseyni"),
-    ("Sabah Oldu Kaynanam Geldi", "Karciğar"),
-    ("Sabahtan Uğradım Pir Divanına", "Kürdi (Si alterasyonlu)"),
-    ("Selam Verdik Kadem Bastık", "Hüseyni"),
-    ("Tek Kapıdan Çıktım Yüzüm Peçeli", "Hicaz"),
-    ("Tokatın Mezerliği", "Uşşak"),
-    ("Türkiyemiz Şeref Buldu", "Hüseyni"),
-    ("Yazı Yazdım Sokuya", "Karciğar"),
-    ("Yüce Dağ Başında Koyun Güderken", "Basit Suzinak"),
-]
+try:
+    from songs_data import SONGS
+except ImportError:
+    st.error(
+        "songs_data.py dosyası bulunamadı. "
+        "Bu dosya eserlerin sözlerini ve açıklamalarını içerir."
+    )
+    st.stop()
 
-
-# Her türkü için kalıcı kayıt oluşturulur.
-SONGS = {}
-
-for number, (title, makam) in enumerate(SONG_DATA, start=1):
-    SONGS[number] = {
-        "title": title,
-        "makam": makam,
-
-        # Özgün türkü sözleri buraya yerleştirilecek.
-        "lyrics": "",
-
-        # Yerel kelime açıklamaları.
-        "glossary": {},
-
-        # Akademik olarak doğrulanmış temalar.
-        "themes": [],
-
-        # Anlatı, tarihsel ve folklorik bilgiler.
-        "context": "",
-
-        # Kaynak ve araştırmacı notları.
-        "sources": [],
-    }
+if not SONGS:
+    st.error("Eser kütüphanesi boş.")
+    st.stop()
 
 
 # =========================================================
-# 3. AKADEMİK TEMA VERİ TABANI
+# TEMA SÖZLÜĞÜ
+# Bunlar otomatik öneridir; akademik kesinlik taşımaz.
 # =========================================================
 
-# Her türküye özgü temalar burada tutulacak.
-#
-# ÖRNEK VERİ YAPISI:
-#
-# 1: [
-#     {
-#         "name": "İnanç",
-#         "subtheme": "Yaratılış",
-#         "keywords": ["Allah", "yarattı", "Havva"],
-#         "explanation": "Folklorik ve bağlamsal açıklama.",
-#         "sources": [
-#             {
-#                 "author": "Yazar",
-#                 "year": 2020,
-#                 "work": "Eser adı",
-#                 "page": "25"
-#             }
-#         ],
-#         "rationale": "Bu türkünün sözlerinde ...",
-#         "confidence": "Yüksek"
-#     }
-# ]
-#
-# Önemli: Bu örnek şema dışında doğrulanmamış tema ataması
-# yapılmamıştır.
-
-ACADEMIC_THEMES = {}
-
-
-# =========================================================
-# 4. MAKAMSAL DÖRTLÜ VE BEŞLİ KÜTÜPHANESİ
-# =========================================================
-
-# Aralıklar sent cinsinden tutulur.
-# Bu sayede aynı yapı başka bir perde üzerine aktarılmış
-# olsa bile aralık örüntüsü karşılaştırılabilir.
-#
-# Henüz kaynakla doğrulanmış değer eklenmemiştir.
-#
-# ÖRNEK ŞEMA:
-#
-# {
-#     "name": "Çargah beşlisi",
-#     "kind": "beşli",
-#     "intervals_cents": [ ... ],
-#     "source": "Kaynak bilgisi",
-#     "page": "Sayfa"
-# }
-
-MAKAM_PATTERNS = []
-
-
-# =========================================================
-# 5. NOTA VERİ YAPISI
-# =========================================================
-
-@dataclass
-class NoteEvent:
-    measure: str
-    order: int
-    midi: Optional[float]
-    note_name: str
-    lyric: str
-    syllabic: str
-    duration: float
-    is_rest: bool
-
-
-STEP_SEMITONES = {
-    "C": 0,
-    "D": 2,
-    "E": 4,
-    "F": 5,
-    "G": 7,
-    "A": 9,
-    "B": 11
-}
-
-NOTE_NAMES = {
-    "C": "Do",
-    "D": "Re",
-    "E": "Mi",
-    "F": "Fa",
-    "G": "Sol",
-    "A": "La",
-    "B": "Si"
+THEME_LEXICON = {
+    "Aşk ve sevgi": [
+        "aşk", "sevda", "sevmek", "sevdalı", "sevgili",
+        "yar", "yâr", "canan", "güzel", "gönül",
+        "muhabbet", "hasret", "özlem", "dost"
+    ],
+    "Ayrılık ve gurbet": [
+        "ayrılık", "ayrılmak", "gurbet", "uzak",
+        "gitmek", "dönmek", "hasret", "elden",
+        "kavuşmak", "göç", "yol"
+    ],
+    "Ölüm ve yas": [
+        "ölüm", "ölmek", "ecel", "mezar", "mezarlık",
+        "ağlamak", "yas", "ağıt", "kan", "yaralı"
+    ],
+    "İnanç ve din": [
+        "hak", "allah", "mevla", "pir", "eren",
+        "imam", "muhammet", "ali", "dua", "secde",
+        "cennet", "kıyamet", "mahdî", "kurban"
+    ],
+    "Tasavvuf": [
+        "cemal", "vahdet", "sır", "hakikat", "kamil",
+        "nefes", "divan", "derviş", "ikrar", "kabe",
+        "ruh", "aşk", "pir", "eren"
+    ],
+    "Doğa ve çevre": [
+        "dağ", "taş", "su", "pınar", "ırmak",
+        "gül", "çiçek", "bülbül", "turna", "durna",
+        "kuş", "yayla", "çayır", "bağ", "bahçe",
+        "elma", "üzüm", "ağaç", "selvi"
+    ],
+    "Toplumsal yaşam": [
+        "köy", "memleket", "asker", "padişah",
+        "millet", "devlet", "düğün", "gelin",
+        "damat", "ana", "baba", "kardeş"
+    ],
+    "Keder ve çaresizlik": [
+        "dert", "efkar", "gam", "keder", "acı",
+        "çare", "derman", "felek", "zalim",
+        "yanmak", "mahzun", "garip"
+    ]
 }
 
 
 # =========================================================
-# 6. YARDIMCI FONKSİYONLAR
+# TÜRKÇE METİN İŞLEME
 # =========================================================
 
-def xml_child(element, name):
-    for child in element:
-        if child.tag.split("}")[-1] == name:
-            return child
+def normalize_for_search(text: str) -> str:
+    """Arama amacıyla sadeleştirme. Kaynak metin değiştirilmez."""
+    text = text.casefold()
+    text = text.replace("ı", "i")
+    text = unicodedata.normalize("NFKD", text)
+    text = "".join(
+        c for c in text
+        if not unicodedata.combining(c)
+    )
+    return text
+
+
+def tokenize(text: str) -> list[str]:
+    """Noktalama işaretlerini ayırarak kelimeleri çıkarır."""
+    return re.findall(
+        r"[A-Za-zÇĞİÖŞÜçğıöşüÂâÎîÛû]+(?:['’][A-Za-zÇĞİÖŞÜçğıöşü]+)?",
+        text
+    )
+
+
+def find_word_occurrences(text: str, selected_word: str) -> list[dict]:
+    """Seçilen kelimenin metindeki bütün geçişlerini bulur."""
+    words = tokenize(text)
+    target = normalize_for_search(selected_word)
+
+    found = []
+
+    for index, word in enumerate(words):
+        if normalize_for_search(word) == target:
+            start = max(0, index - 5)
+            end = min(len(words), index + 6)
+
+            found.append({
+                "Kelime": word,
+                "Sıra": index + 1,
+                "Bağlam": " ".join(words[start:end])
+            })
+
+    return found
+
+
+def suggest_themes(word: str) -> list[str]:
+    """Kelime için ön tema önerileri üretir."""
+    normalized = normalize_for_search(word)
+    suggestions = []
+
+    for theme, keywords in THEME_LEXICON.items():
+        normalized_keywords = [
+            normalize_for_search(k) for k in keywords
+        ]
+
+        if normalized in normalized_keywords:
+            suggestions.append(theme)
+
+    return suggestions
+
+
+# =========================================================
+# MUSICXML OKUMA
+# =========================================================
+
+def local_name(tag: str) -> str:
+    return tag.split("}")[-1]
+
+
+def child(element, name):
+    if element is None:
+        return None
+
+    for item in element:
+        if local_name(item.tag) == name:
+            return item
+
     return None
 
 
-def xml_text(element, name, default=""):
-    child = xml_child(element, name)
+def children(element, name):
+    if element is None:
+        return []
 
-    if child is None:
-        return default
-
-    return child.text or default
-
-
-def normalize_text(value):
-    value = str(value).casefold()
-
-    value = value.replace("İ", "i")
-    value = value.replace("I", "ı")
-
-    value = unicodedata.normalize("NFC", value)
-
-    value = re.sub(
-        r"[^\wçğıöşüâîû]",
-        "",
-        value,
-        flags=re.IGNORECASE
-    )
-
-    return value
+    return [
+        item for item in element
+        if local_name(item.tag) == name
+    ]
 
 
-def pitch_to_midi(note_element):
-
-    pitch = xml_child(note_element, "pitch")
+def parse_pitch(note):
+    pitch = child(note, "pitch")
 
     if pitch is None:
-        return None, ""
+        return None
 
-    step = xml_text(pitch, "step")
-    octave = xml_text(pitch, "octave")
+    step_element = child(pitch, "step")
+    octave_element = child(pitch, "octave")
+    alter_element = child(pitch, "alter")
 
-    alter_text = xml_text(pitch, "alter", "0")
+    if step_element is None or octave_element is None:
+        return None
 
-    try:
-        alter = float(alter_text)
-        octave = int(octave)
-    except (ValueError, TypeError):
-        return None, ""
+    step = step_element.text
+    octave = int(octave_element.text)
+    alter = float(alter_element.text) if alter_element is not None else 0.0
 
-    midi = (
-        12 * (octave + 1)
-        + STEP_SEMITONES.get(step, 0)
-        + alter
-    )
+    base = {
+        "C": 0, "D": 2, "E": 4, "F": 5,
+        "G": 7, "A": 9, "B": 11
+    }
 
-    accidental = ""
+    midi = 12 * (octave + 1) + base[step] + alter
 
-    if alter != 0:
-        accidental = f" ({alter:+g})"
+    return {
+        "step": step,
+        "octave": octave,
+        "alter": alter,
+        "midi": midi
+    }
 
-    name = (
-        f"{NOTE_NAMES.get(step, step)}"
-        f"{accidental}{octave}"
-    )
-
-    return midi, name
-
-
-# =========================================================
-# 7. MUSICXML OKUMA
-# =========================================================
 
 def parse_musicxml(uploaded_file):
+    """
+    MusicXML içindeki nota, süre, ölçü ve hece bilgilerini okur.
 
-    root = ET.fromstring(uploaded_file.getvalue())
+    Not: Bu sürüm score-partwise dosyalarını işler.
+    Backup/forward ve çok sesli part yapıları için araştırmacı
+    kontrolü gereklidir.
+    """
+
+    raw = uploaded_file.getvalue()
+    root = ET.fromstring(raw)
+
+    if local_name(root.tag) != "score-partwise":
+        raise ValueError(
+            "Bu sürüm score-partwise MusicXML dosyalarını destekler."
+        )
+
+    records = []
+    divisions = 1
+    measure_number = 0
+    note_index = 0
+
+    parts = children(root, "part")
+
+    for part_index, part in enumerate(parts, start=1):
+
+        for measure in children(part, "measure"):
+            measure_number += 1
+
+            attributes = child(measure, "attributes")
+            div_element = child(attributes, "divisions")
+
+            if div_element is not None and div_element.text:
+                divisions = int(div_element.text)
+
+            for note in children(measure, "note"):
+                note_index += 1
+
+                duration_element = child(note, "duration")
+                duration_raw = (
+                    int(duration_element.text)
+                    if duration_element is not None
+                    and duration_element.text
+                    else 0
+                )
+
+                duration_quarters = (
+                    duration_raw / divisions if divisions else 0
+                )
+
+                pitch = parse_pitch(note)
+                is_rest = child(note, "rest") is not None
+
+                lyric_elements = children(note, "lyric")
+                lyric_texts = []
+
+                for lyric in lyric_elements:
+                    text_element = child(lyric, "text")
+                    syllabic_element = child(lyric, "syllabic")
+
+                    lyric_texts.append({
+                        "text": (
+                            text_element.text
+                            if text_element is not None
+                            and text_element.text
+                            else ""
+                        ),
+                        "syllabic": (
+                            syllabic_element.text
+                            if syllabic_element is not None
+                            else ""
+                        )
+                    })
+
+                records.append({
+                    "Part": part_index,
+                    "Ölçü": measure.get("number", str(measure_number)),
+                    "Nota sıra no": note_index,
+                    "Ses": (
+                        f"{pitch['step']}{pitch['octave']}"
+                        if pitch else "Es"
+                    ),
+                    "MIDI": pitch["midi"] if pitch else None,
+                    "Alterasyon": pitch["alter"] if pitch else None,
+                    "Süre (dörtlük)": duration_quarters,
+                    "Hece bilgisi": lyric_texts,
+                    "Es": is_rest,
+                    "Bağ": child(note, "tie") is not None
+                })
+
+    return pd.DataFrame(records)
+
+
+# =========================================================
+# MUSICXML HECE BİLGİSİNDEN KELİME OLUŞTURMA
+# =========================================================
+
+def build_word_note_map(note_df):
+    """
+    MusicXML syllabic alanlarını kullanarak heceleri kelimelere bağlar.
+    'begin-middle-end' yapısını destekler.
+
+    MusicXML'de hece işaretleri yoksa otomatik kelime eşleştirmesi
+    yapılmaz; araştırmacı kontrolü gerekir.
+    """
 
     events = []
+    current_parts = defaultdict(list)
 
-    order = 0
-    divisions = 1
+    for _, row in note_df.iterrows():
+        for lyric in row["Hece bilgisi"]:
+            text = lyric["text"].strip()
+            syllabic = lyric["syllabic"].strip().lower()
 
-    for part in root:
-
-        if part.tag.split("}")[-1] != "part":
-            continue
-
-        for measure in part:
-
-            if measure.tag.split("}")[-1] != "measure":
+            if not text:
                 continue
 
-            measure_number = measure.attrib.get(
-                "number", "?"
-            )
+            item = {
+                "text": text,
+                "note_index": row["Nota sıra no"],
+                "midi": row["MIDI"],
+                "duration": row["Süre (dörtlük)"],
+                "measure": row["Ölçü"],
+                "part": row["Part"]
+            }
 
-            for item in measure:
+            part = row["Part"]
 
-                tag = item.tag.split("}")[-1]
+            if syllabic == "begin":
+                current_parts[part] = [item]
 
-                if tag == "attributes":
+            elif syllabic == "middle":
+                current_parts[part].append(item)
 
-                    div = xml_text(
-                        item,
-                        "divisions",
-                        ""
+            elif syllabic == "end":
+                current_parts[part].append(item)
+
+                word = "".join(
+                    x["text"] for x in current_parts[part]
+                )
+
+                events.append({
+                    "Kelime": word,
+                    "Notalar": current_parts[part].copy()
+                })
+
+                current_parts[part] = []
+
+            else:
+                # single veya syllabic bilgisi olmayan kayıt
+                if current_parts[part]:
+                    current_parts[part].append(item)
+                    word = "".join(
+                        x["text"] for x in current_parts[part]
                     )
 
-                    if div:
-                        try:
-                            divisions = max(float(div), 1)
-                        except ValueError:
-                            pass
+                    events.append({
+                        "Kelime": word,
+                        "Notalar": current_parts[part].copy()
+                    })
 
-                elif tag == "note":
-
-                    order += 1
-
-                    is_rest = (
-                        xml_child(item, "rest")
-                        is not None
-                    )
-
-                    midi, note_name = pitch_to_midi(item)
-
-                    duration_text = xml_text(
-                        item,
-                        "duration",
-                        "1"
-                    )
-
-                    try:
-                        duration = (
-                            float(duration_text) / divisions
-                        )
-                    except ValueError:
-                        duration = 1.0
-
-                    lyric_parts = []
-
-                    syllabic = ""
-
-                    for lyric_element in item:
-
-                        if lyric_element.tag.split("}")[-1] != "lyric":
-                            continue
-
-                        text_value = xml_text(
-                            lyric_element,
-                            "text",
-                            ""
-                        ).strip()
-
-                        syllabic_value = xml_text(
-                            lyric_element,
-                            "syllabic",
-                            ""
-                        )
-
-                        if text_value:
-                            lyric_parts.append(text_value)
-
-                        if syllabic_value:
-                            syllabic = syllabic_value
-
-                    lyric = " ".join(lyric_parts)
-
-                    events.append(
-                        NoteEvent(
-                            measure=str(measure_number),
-                            order=order,
-                            midi=midi,
-                            note_name=note_name,
-                            lyric=lyric,
-                            syllabic=syllabic,
-                            duration=duration,
-                            is_rest=is_rest
-                        )
-                    )
+                    current_parts[part] = []
+                else:
+                    events.append({
+                        "Kelime": text,
+                        "Notalar": [item]
+                    })
 
     return events
 
 
 # =========================================================
-# 8. PERDE DERECELENDİRME
+# KELİME EZGİSEL ANALİZİ
 # =========================================================
 
-def calculate_pitch_ranks(events):
+def analyze_word_notes(word_events, selected_word):
+    target = normalize_for_search(selected_word)
 
-    pitches = sorted({
-        event.midi
-        for event in events
-        if event.midi is not None
-    })
+    matching = []
 
-    return {
-        pitch: index + 1
-        for index, pitch in enumerate(pitches)
-    }
+    for event in word_events:
+        if normalize_for_search(event["Kelime"]) == target:
+            matching.extend(event["Notalar"])
 
-
-# =========================================================
-# 9. MUSICXML SÖZLERİNİ BİRLEŞTİRME
-# =========================================================
-
-def build_lyric_words(events):
-
-    words = []
-
-    current_word = []
-    current_notes = []
-
-    for event in events:
-
-        if event.midi is None:
-            continue
-
-        if not event.lyric:
-
-            # Melisma: önceki hecenin devamı olabilecek
-            # sözsüz nota, otomatik olarak kelimeye eklenmez.
-            continue
-
-        syllable = event.lyric.strip()
-
-        current_word.append(syllable)
-        current_notes.append(event)
-
-        if event.syllabic in ("end", "single"):
-
-            words.append({
-                "word": "".join(current_word),
-                "events": list(current_notes)
-            })
-
-            current_word = []
-            current_notes = []
-
-    if current_word:
-
-        words.append({
-            "word": "".join(current_word),
-            "events": list(current_notes)
-        })
-
-    return words
-
-
-# =========================================================
-# 10. TEMATİK KELİME EŞLEŞTİRME
-# =========================================================
-
-def match_theme_words(events, keywords, ranks):
-
-    words = build_lyric_words(events)
-
-    normalized_keywords = {
-        normalize_text(word): word
-        for word in keywords
-    }
-
-    results = []
-
-    for word_data in words:
-
-        normalized_word = normalize_text(
-            word_data["word"]
-        )
-
-        if normalized_word not in normalized_keywords:
-            continue
-
-        original_word = normalized_keywords[
-            normalized_word
-        ]
-
-        for event in word_data["events"]:
-
-            results.append({
-                "Tematik kelime": original_word,
-                "Ölçü": event.measure,
-                "Nota": event.note_name,
-                "Perde değeri": event.midi,
-                "Perde derecesi": ranks.get(event.midi),
-                "Hece": event.lyric,
-                "Nota süresi": event.duration
-            })
-
-    return results
-
-
-# =========================================================
-# 11. ORTALAMA HESAPLAMA
-# =========================================================
-
-def calculate_statistics(data):
-
-    if not data:
-        return None
-
-    df = pd.DataFrame(data)
-
-    degrees = df["Perde derecesi"].astype(float)
-
-    durations = df["Nota süresi"].astype(float)
-
-    arithmetic_mean = degrees.mean()
-
-    total_duration = durations.sum()
-
-    if total_duration > 0:
-
-        weighted_mean = (
-            degrees * durations
-        ).sum() / total_duration
-
-    else:
-
-        weighted_mean = arithmetic_mean
-
-    return {
-        "count": len(df),
-        "arithmetic_mean": arithmetic_mean,
-        "weighted_mean": weighted_mean,
-        "dataframe": df
-    }
-
-
-# =========================================================
-# 12. MAKAMSAL DÖRTLÜ / BEŞLİ EŞLEŞTİRME
-# =========================================================
-
-def find_makam_patterns(midi_values):
-
-    matches = []
-
-    if not MAKAM_PATTERNS:
-        return matches
-
-    if len(midi_values) < 2:
-        return matches
-
-    values = [
-        value * 100
-        for value in midi_values
+    valid = [
+        n for n in matching
+        if n["midi"] is not None
     ]
 
-    for pattern in MAKAM_PATTERNS:
+    if not valid:
+        return None, matching
 
-        intervals = pattern["intervals_cents"]
+    midi_values = [float(n["midi"]) for n in valid]
+    durations = [
+        max(float(n["duration"]), 0)
+        for n in valid
+    ]
 
-        width = len(intervals) + 1
+    total_duration = sum(durations)
 
-        for start in range(
-            len(values) - width + 1
-        ):
+    arithmetic_mean = sum(midi_values) / len(midi_values)
 
-            segment = values[
-                start:start + width
-            ]
-
-            observed = [
-                segment[i + 1] - segment[i]
-                for i in range(width - 1)
-            ]
-
-            tolerance = pattern.get(
-                "tolerance_cents",
-                35
-            )
-
-            if all(
-                abs(a - b) <= tolerance
-                for a, b in zip(observed, intervals)
-            ):
-
-                matches.append({
-                    "name": pattern["name"],
-                    "kind": pattern["kind"],
-                    "source": pattern.get(
-                        "source",
-                        ""
-                    )
-                })
-
-                break
-
-    return matches
-
-
-# =========================================================
-# 13. TÜRKÜ SEÇİM EKRANI
-# =========================================================
-
-st.sidebar.header("Türkü Kütüphanesi")
-
-song_numbers = list(SONGS.keys())
-
-selected_number = st.sidebar.selectbox(
-    "Türkü seçiniz",
-    song_numbers,
-    format_func=lambda number: (
-        f"{number}. {SONGS[number]['title']}"
+    weighted_mean = (
+        sum(p * d for p, d in zip(midi_values, durations))
+        / total_duration
+        if total_duration > 0
+        else None
     )
+
+    unique_pitches = sorted(set(midi_values))
+    rank_map = {
+        pitch: index + 1
+        for index, pitch in enumerate(unique_pitches)
+    }
+
+    ranks = [rank_map[p] for p in midi_values]
+
+    if len(unique_pitches) <= 2:
+        position_labels = ["Pest", "Tiz"]
+    else:
+        low = unique_pitches[0]
+        high = unique_pitches[-1]
+        middle_low = low + (high - low) / 3
+        middle_high = low + 2 * (high - low) / 3
+
+        position_labels = []
+
+        for pitch in midi_values:
+            if pitch <= middle_low:
+                position_labels.append("Pest")
+            elif pitch <= middle_high:
+                position_labels.append("Orta")
+            else:
+                position_labels.append("Tiz")
+
+    position_counts = Counter(position_labels)
+
+    result = {
+        "Kelime": selected_word,
+        "Nota sayısı": len(valid),
+        "En düşük MIDI": min(midi_values),
+        "En yüksek MIDI": max(midi_values),
+        "Aritmetik ortalama MIDI": arithmetic_mean,
+        "Süre ağırlıklı ortalama MIDI": weighted_mean,
+        "Ortalama ses sırası": sum(ranks) / len(ranks),
+        "Toplam süre": total_duration,
+        "Pest nota sayısı": position_counts["Pest"],
+        "Orta nota sayısı": position_counts["Orta"],
+        "Tiz nota sayısı": position_counts["Tiz"]
+    }
+
+    details = []
+
+    for n in valid:
+        details.append({
+            "Kelime": selected_word,
+            "Ölçü": n["measure"],
+            "Nota sıra no": n["note_index"],
+            "MIDI": n["midi"],
+            "Süre": n["duration"],
+            "Ses sırası": rank_map[float(n["midi"])]
+        })
+
+    return result, details
+
+
+# =========================================================
+# ESER SEÇİMİ
+# =========================================================
+
+st.sidebar.header("Eser kütüphanesi")
+
+song_names = [
+    song["title"] for song in SONGS
+]
+
+selected_title = st.sidebar.selectbox(
+    "Analiz edilecek eseri seçin",
+    song_names
 )
 
-song = SONGS[selected_number]
+selected_song = next(
+    song for song in SONGS
+    if song["title"] == selected_title
+)
 
-st.header(song["title"])
+st.header(selected_song["title"])
 
 col1, col2 = st.columns(2)
 
-col1.metric(
-    "Türkü numarası",
-    selected_number
-)
-
-col2.metric(
-    "Makam",
-    song["makam"]
-)
-
-
-# =========================================================
-# 14. TÜRKÜ BİLGİLERİ
-# =========================================================
-
-tab1, tab2, tab3, tab4 = st.tabs([
-    "Türkü sözleri",
-    "Akademik temalar",
-    "MusicXML analizi",
-    "Makam kütüphanesi"
-])
-
-
-# ---------------------------------------------------------
-# TAB 1: SÖZLER
-# ---------------------------------------------------------
-
-with tab1:
-
-    st.subheader("Özgün türkü metni")
-
-    if song["lyrics"]:
-
-        st.text(song["lyrics"])
-
-    else:
-
-        st.info(
-            "Bu türkünün özgün sözleri henüz "
-            "uygulamanın veri kütüphanesine aktarılmadı."
-        )
-
-    st.subheader("Yerel kelime açıklamaları")
-
-    if song["glossary"]:
-
-        glossary_df = pd.DataFrame(
-            list(song["glossary"].items()),
-            columns=["Yerel kelime", "Açıklama"]
-        )
-
-        st.dataframe(
-            glossary_df,
-            use_container_width=True,
-            hide_index=True
-        )
-
-    else:
-
-        st.caption(
-            "Bu türkü için yerel kelime sözlüğü henüz eklenmedi."
-        )
-
-    if song["context"]:
-
-        st.subheader("Folklorik ve tarihsel bağlam")
-
-        st.write(song["context"])
-
-
-# ---------------------------------------------------------
-# TAB 2: AKADEMİK TEMALAR
-# ---------------------------------------------------------
-
-with tab2:
-
-    st.subheader("Akademik tematik sınıflandırma")
-
-    themes = ACADEMIC_THEMES.get(
-        selected_number,
-        []
+with col1:
+    st.metric(
+        "Kütüphane sıra numarası",
+        selected_song.get("number", "-")
     )
 
-    if not themes:
+with col2:
+    st.metric(
+        "Makam bilgisi",
+        selected_song.get("makam", "Belirtilmemiş")
+    )
 
+tab_text, tab_glossary, tab_context, tab_analysis = st.tabs([
+    "Eser metni",
+    "Yerel sözlük",
+    "Bağlam ve kaynaklar",
+    "Ezgi analizi"
+])
+
+with tab_text:
+    st.subheader("Türkü sözleri")
+    lyrics = selected_song.get("lyrics", "")
+
+    if lyrics.strip():
+        st.text_area(
+            "Özgün metin",
+            value=lyrics,
+            height=350,
+            disabled=True
+        )
+    else:
         st.warning(
-            "Bu türkü için kaynakları ve gerekçeleri "
-            "doğrulanmış tema ataması henüz tamamlanmadı."
+            "Bu eser için söz metni veri dosyasında bulunamadı."
+        )
+
+with tab_glossary:
+    glossary = selected_song.get("glossary", {})
+
+    if glossary:
+        glossary_df = pd.DataFrame(
+            [
+                {"Yerel ifade": k, "Açıklama": v}
+                for k, v in glossary.items()
+            ]
+        )
+        st.dataframe(glossary_df, use_container_width=True)
+    else:
+        st.info("Bu eser için sözlük kaydı bulunmuyor.")
+
+with tab_context:
+    context = selected_song.get("context", "")
+    st.write(context if context else "Bağlam açıklaması bulunmuyor.")
+
+    sources = selected_song.get("sources", [])
+
+    if sources:
+        st.subheader("Kaynak bilgileri")
+        for source in sources:
+            st.write(f"- {source}")
+
+with tab_analysis:
+    st.subheader("1. Kelime temelli metin analizi")
+
+    if not lyrics.strip():
+        st.warning(
+            "Kelime analizi için seçilen eserin sözleri gereklidir."
+        )
+    else:
+        all_words = tokenize(lyrics)
+        word_counts = Counter(all_words)
+
+        unique_words = sorted(
+            set(all_words),
+            key=lambda x: normalize_for_search(x)
+        )
+
+        word_options = sorted(
+            unique_words,
+            key=lambda x: normalize_for_search(x)
+        )
+
+        selected_word = st.selectbox(
+            "Analiz edilecek kelimeyi seçin",
+            word_options
+        )
+
+        occurrences = find_word_occurrences(
+            lyrics,
+            selected_word
         )
 
         st.write(
-            "Tema atamaları tamamlandığında ana tema, "
-            "alt tema, tematik kelimeler, folklorik açıklama "
-            "ve akademik kaynaklar burada görüntülenecek."
+            f"**{selected_word}** kelimesinin metindeki "
+            f"tekrar sayısı: **{len(occurrences)}**"
         )
 
-    else:
-
-        for theme in themes:
-
-            with st.expander(
-                theme["name"],
-                expanded=True
-            ):
-
-                st.markdown(
-                    f"**Alt tema:** "
-                    f"{theme.get('subtheme', '-')}"
-                )
-
-                st.markdown("**Tematik kelimeler**")
-
-                st.write(
-                    ", ".join(
-                        theme.get("keywords", [])
-                    )
-                )
-
-                st.markdown("**Folklorik açıklama**")
-
-                st.write(
-                    theme.get("explanation", "")
-                )
-
-                st.markdown("**Sınıflandırma gerekçesi**")
-
-                st.write(
-                    theme.get("rationale", "")
-                )
-
-                st.markdown("**Akademik kaynaklar**")
-
-                for source in theme.get(
-                    "sources",
-                    []
-                ):
-
-                    st.write(
-                        f"{source.get('author', '')} "
-                        f"({source.get('year', '')}). "
-                        f"{source.get('work', '')}. "
-                        f"{source.get('page', '')}"
-                    )
-
-                st.caption(
-                    "Değerlendirme güven düzeyi: "
-                    + theme.get("confidence", "Belirtilmedi")
-                )
-
-
-# ---------------------------------------------------------
-# TAB 3: MUSICXML ANALİZİ
-# ---------------------------------------------------------
-
-with tab3:
-
-    st.subheader("MusicXML nota analizi")
-
-    st.write(
-        "Yalnızca seçili türküye ait nota dosyasını yükleyiniz."
-    )
-
-    uploaded_file = st.file_uploader(
-        "MusicXML dosyası",
-        type=["musicxml", "xml"],
-        key=f"musicxml_{selected_number}"
-    )
-
-    if uploaded_file:
-
-        try:
-
-            events = parse_musicxml(uploaded_file)
-
-            ranks = calculate_pitch_ranks(events)
-
-            lyric_events = [
-                event
-                for event in events
-                if event.lyric
-            ]
-
-            note_events = [
-                event
-                for event in events
-                if event.midi is not None
-            ]
-
-            c1, c2, c3, c4 = st.columns(4)
-
-            c1.metric(
-                "Nota nesnesi",
-                len(events)
-            )
-
-            c2.metric(
-                "Ses içeren nota",
-                len(note_events)
-            )
-
-            c3.metric(
-                "Söz/hece bağlantısı",
-                len(lyric_events)
-            )
-
-            c4.metric(
-                "Farklı perde",
-                len(ranks)
-            )
-
-            st.divider()
-
-            # MusicXML söz kontrolü
-
-            st.subheader(
-                "MusicXML söz kontrolü"
-            )
-
-            if not lyric_events:
-
-                st.error(
-                    "MusicXML dosyasında söz/hece bağlantısı bulunamadı. "
-                    "Tematik kelimeler notalarla otomatik eşleştirilemez."
-                )
-
-            else:
-
-                xml_words = build_lyric_words(
-                    events
-                )
-
-                st.write(
-                    "MusicXML içerisinden okunan kelimeler:"
-                )
-
-                st.write(
-                    ", ".join(
-                        word["word"]
-                        for word in xml_words
-                    )
-                )
-
-            # Perde tablosu
-
-            st.subheader(
-                "Eserdeki perdelerin pestten tize sıralaması"
-            )
-
-            pitch_rows = []
-
-            for pitch, rank in ranks.items():
-
-                note_name = next(
-                    event.note_name
-                    for event in note_events
-                    if event.midi == pitch
-                )
-
-                pitch_rows.append({
-                    "Derece": rank,
-                    "Nota": note_name,
-                    "Sayısal perde": pitch
-                })
-
-            pitch_df = pd.DataFrame(
-                pitch_rows
-            ).sort_values("Derece")
-
+        if occurrences:
             st.dataframe(
-                pitch_df,
-                use_container_width=True,
-                hide_index=True
+                pd.DataFrame(occurrences),
+                use_container_width=True
             )
 
-            st.caption(
-                "Bu sıralama mevcut eserdeki mutlak perde "
-                "sıralamasıdır. Makamın kuramsal dizi "
-                "dereceleriyle karıştırılmamalıdır."
+        suggestions = suggest_themes(selected_word)
+
+        st.markdown("#### Otomatik tema önerileri")
+
+        if suggestions:
+            st.write(", ".join(suggestions))
+        else:
+            st.info(
+                "Sözlükte doğrudan eşleşme bulunamadı. "
+                "Bu durum kelimenin tematik değer taşımadığı anlamına gelmez."
             )
 
-            # Tematik analiz
+        theme_options = list(THEME_LEXICON.keys()) + [
+            "Diğer / Araştırmacı değerlendirmesi"
+        ]
 
-            st.divider()
+        default_theme = (
+            suggestions[0] if suggestions else theme_options[-1]
+        )
 
-            st.subheader(
-                "Temalara göre ezgisel analiz"
-            )
+        selected_theme = st.selectbox(
+            "Araştırmacı tarafından belirlenecek ana tema",
+            theme_options,
+            index=theme_options.index(default_theme)
+        )
 
-            themes = ACADEMIC_THEMES.get(
-                selected_number,
-                []
-            )
+        secondary_themes = st.multiselect(
+            "İkincil temalar",
+            theme_options
+        )
 
-            if not themes:
+        researcher_note = st.text_area(
+            "Araştırmacı notu / bağlamsal gerekçe"
+        )
 
-                st.warning(
-                    "Bu türkünün akademik tema kütüphanesi "
-                    "henüz doldurulmadığından tematik ezgi "
-                    "analizi başlatılamıyor."
+        approved = st.checkbox(
+            "Tema sınıflandırmasını araştırmacı olarak onaylıyorum."
+        )
+
+        st.divider()
+        st.subheader("2. MusicXML ile kelime-nota analizi")
+
+        uploaded_xml = st.file_uploader(
+            "Seçilen eserin MusicXML dosyasını yükleyin",
+            type=["xml", "musicxml"]
+        )
+
+        if uploaded_xml is not None:
+            try:
+                note_df = parse_musicxml(uploaded_xml)
+
+                st.success(
+                    f"MusicXML okundu: {len(note_df)} nota kaydı."
                 )
 
-            else:
+                st.dataframe(
+                    note_df.drop(columns=["Hece bilgisi"]),
+                    use_container_width=True
+                )
 
-                all_results = []
+                word_events = build_word_note_map(note_df)
 
-                for theme in themes:
+                st.markdown("#### Seçilen kelimenin ezgisel analizi")
 
-                    theme_name = theme["name"]
+                result, note_details = analyze_word_notes(
+                    word_events,
+                    selected_word
+                )
 
-                    keywords = theme.get(
-                        "keywords",
-                        []
+                if result is None:
+                    st.warning(
+                        "Seçilen kelime MusicXML içinde güvenilir "
+                        "biçimde eşleştirilemedi. Hece/kelime bağlantısını "
+                        "kontrol edin."
+                    )
+                else:
+                    metrics = st.columns(4)
+
+                    metrics[0].metric(
+                        "Nota sayısı",
+                        result["Nota sayısı"]
                     )
 
-                    results = match_theme_words(
-                        events,
-                        keywords,
-                        ranks
+                    metrics[1].metric(
+                        "En düşük ses",
+                        round(result["En düşük MIDI"], 2)
                     )
 
-                    st.markdown(
-                        f"### {theme_name}"
+                    metrics[2].metric(
+                        "En yüksek ses",
+                        round(result["En yüksek MIDI"], 2)
                     )
 
-                    if not results:
-
-                        st.info(
-                            "Bu temaya ait kelimeler "
-                            "MusicXML sözleriyle eşleşmedi."
-                        )
-
-                        continue
-
-                    statistics = calculate_statistics(
-                        results
-                    )
-
-                    df = statistics["dataframe"]
-
-                    all_results.append(
-                        df.assign(Tema=theme_name)
-                    )
-
-                    m1, m2, m3 = st.columns(3)
-
-                    m1.metric(
-                        "Eşleşen nota/hece",
-                        statistics["count"]
-                    )
-
-                    m2.metric(
-                        "Aritmetik ortalama",
-                        round(
-                            statistics["arithmetic_mean"],
-                            3
-                        )
-                    )
-
-                    m3.metric(
+                    metrics[3].metric(
                         "Süre ağırlıklı ortalama",
                         round(
-                            statistics["weighted_mean"],
+                            result["Süre ağırlıklı ortalama MIDI"],
                             3
                         )
-                    )
-
-                    # Grafik
-
-                    counts = (
-                        df["Perde derecesi"]
-                        .value_counts()
-                        .sort_index()
-                    )
-
-                    fig, ax = plt.subplots(
-                        figsize=(9, 4)
-                    )
-
-                    ax.bar(
-                        counts.index.astype(str),
-                        counts.values
-                    )
-
-                    ax.set_xlabel(
-                        "Perde derecesi (pest → tiz)"
-                    )
-
-                    ax.set_ylabel(
-                        "Nota/hece sayısı"
-                    )
-
-                    ax.set_title(
-                        f"{theme_name} teması"
-                    )
-
-                    ax.grid(
-                        axis="y",
-                        alpha=0.2
-                    )
-
-                    st.pyplot(fig)
-
-                    plt.close(fig)
-
-                    # Nota dökümü
-
-                    st.write(
-                        "Tematik kelimelere karşılık gelen notalar"
                     )
 
                     st.dataframe(
-                        df,
-                        use_container_width=True,
-                        hide_index=True
+                        pd.DataFrame([result]),
+                        use_container_width=True
                     )
 
-                    # Makamsal yapı
+                    st.markdown("#### Kelimeye bağlanan nota ayrıntıları")
 
-                    pattern_matches = find_makam_patterns(
-                        df["Perde değeri"].tolist()
+                    detail_df = pd.DataFrame(note_details)
+                    st.dataframe(
+                        detail_df,
+                        use_container_width=True
                     )
 
-                    if pattern_matches:
+                    st.markdown("#### Pest–orta–tiz dağılımı")
 
-                        st.write(
-                            "Makamsal yapı eşleşmeleri"
-                        )
+                    distribution = pd.DataFrame({
+                        "Konum": ["Pest", "Orta", "Tiz"],
+                        "Nota sayısı": [
+                            result["Pest nota sayısı"],
+                            result["Orta nota sayısı"],
+                            result["Tiz nota sayısı"]
+                        ]
+                    })
 
-                        st.dataframe(
-                            pd.DataFrame(pattern_matches),
-                            use_container_width=True,
-                            hide_index=True
-                        )
-
-                    else:
-
-                        st.caption(
-                            "Kaynakla doğrulanmış dörtlü/beşli "
-                            "kütüphanesi henüz doldurulmadığı "
-                            "veya eşleşme bulunmadığı için "
-                            "makamsal yapı sonucu üretilmedi."
-                        )
-
-                # CSV indirme
-
-                if all_results:
-
-                    combined = pd.concat(
-                        all_results,
-                        ignore_index=True
+                    fig, ax = plt.subplots()
+                    ax.bar(
+                        distribution["Konum"],
+                        distribution["Nota sayısı"]
                     )
+                    ax.set_ylabel("Nota sayısı")
+                    ax.set_title(
+                        f"{selected_word} kelimesinin ses alanı dağılımı"
+                    )
+                    st.pyplot(fig)
+                    plt.close(fig)
+
+                    csv = detail_df.to_csv(
+                        index=False
+                    ).encode("utf-8-sig")
 
                     st.download_button(
-                        "Analiz sonuçlarını CSV indir",
-                        combined.to_csv(
-                            index=False
-                        ).encode("utf-8-sig"),
-                        file_name=(
-                            f"{song['title']}_analiz.csv"
-                        ),
+                        "Kelime-nota analizini CSV indir",
+                        data=csv,
+                        file_name="kelime_nota_analizi.csv",
                         mime="text/csv"
                     )
 
-            # Ham nota ve hece kontrolü
-
-            with st.expander(
-                "MusicXML ham nota/hece dökümü"
-            ):
-
-                raw_rows = []
-
-                for event in events:
-
-                    raw_rows.append({
-                        "Ölçü": event.measure,
-                        "Nota": event.note_name,
-                        "Hece": event.lyric,
-                        "Hece türü": event.syllabic,
-                        "Perde derecesi": ranks.get(
-                            event.midi,
-                            ""
-                        ),
-                        "Süre": event.duration,
-                        "Sus": event.is_rest
-                    })
-
-                st.dataframe(
-                    pd.DataFrame(raw_rows),
-                    use_container_width=True,
-                    hide_index=True
+            except Exception as exc:
+                st.error(
+                    f"MusicXML okunurken hata oluştu: {exc}"
                 )
 
-        except Exception as error:
+        st.divider()
+        st.subheader("3. Araştırmacı değerlendirme kaydı")
 
-            st.error(
-                "MusicXML dosyası okunurken hata oluştu."
-            )
-
-            st.exception(error)
-
-
-# ---------------------------------------------------------
-# TAB 4: MAKAM KÜTÜPHANESİ
-# ---------------------------------------------------------
-
-with tab4:
-
-    st.subheader(
-        "Makamsal dörtlü ve beşli kütüphanesi"
-    )
-
-    st.write(
-        "Bu kütüphane, makamsal yapıların farklı perdeler "
-        "üzerine aktarılmasını destekleyecek şekilde "
-        "aralık temelli tasarlanmıştır."
-    )
-
-    if not MAKAM_PATTERNS:
-
-        st.warning(
-            "Makamsal dörtlü ve beşli kütüphanesi henüz "
-            "akademik kaynaklarla doğrulanarak eklenmedi."
-        )
-
-    else:
-
-        pattern_df = pd.DataFrame([
-            {
-                "Yapı": item["name"],
-                "Tür": item["kind"],
-                "Kaynak": item.get("source", "")
-            }
-            for item in MAKAM_PATTERNS
-        ])
+        approval_record = {
+            "Eser": selected_title,
+            "Kelime": selected_word,
+            "Tekrar sayısı": len(occurrences),
+            "Ana tema": selected_theme,
+            "İkincil temalar": "; ".join(secondary_themes),
+            "Araştırmacı notu": researcher_note,
+            "Onay": "Onaylandı" if approved else "Onay bekliyor"
+        }
 
         st.dataframe(
-            pattern_df,
-            use_container_width=True,
-            hide_index=True
+            pd.DataFrame([approval_record]),
+            use_container_width=True
+        )
+
+        approval_csv = pd.DataFrame(
+            [approval_record]
+        ).to_csv(index=False).encode("utf-8-sig")
+
+        st.download_button(
+            "Araştırmacı değerlendirme kaydını indir",
+            data=approval_csv,
+            file_name="arastirmaci_degerlendirmesi.csv",
+            mime="text/csv"
         )
 
 
 # =========================================================
-# 15. ALT BİLGİ
+# KÜTÜPHANE GENEL BİLGİSİ
 # =========================================================
 
-st.divider()
-
-st.caption(
-    "TürküAnaliz — Araştırmacı denetimli akademik analiz prototipi. "
-    "Otomatik eşleşmeler, nota-hece bağlantıları ve makamsal "
-    "yorumlar araştırmacı tarafından kontrol edilmelidir."
+st.sidebar.divider()
+st.sidebar.caption(
+    f"Kütüphanede {len(SONGS)} eser kayıtlı."
+)
+st.sidebar.caption(
+    "Analiz birimi: Kelime"
+)
+st.sidebar.caption(
+    "Nota eşleştirmesi: MusicXML"
 )

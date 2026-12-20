@@ -163,6 +163,7 @@ def musicxml_oku(xml_yolu: Path) -> list[dict[str, Any]]:
     ham_notalar: list[dict[str, Any]] = []
     aktif_hece = ""
     aktif_syllabic = "single"
+    uzatma_var = False
 
     for note in root.iter("note"):
         if note.find("rest") is not None:
@@ -171,9 +172,19 @@ def musicxml_oku(xml_yolu: Path) -> list[dict[str, Any]]:
         if lyric_el is not None:
             text_el = lyric_el.find("text")
             syl_el = lyric_el.find("syllabic")
+            ext_el = lyric_el.find("extend")
+            uzatma_var = ext_el is not None
             if text_el is not None and text_el.text:
                 aktif_hece = text_el.text.strip()
-                aktif_syllabic = (syl_el.text.strip().lower() if syl_el is not None and syl_el.text else "single")
+                aktif_syllabic = (
+                    syl_el.text.strip().lower()
+                    if syl_el is not None and syl_el.text
+                    else "single"
+                )
+        elif not uzatma_var:
+            # Yeni notada lyric yoksa ve extend yoksa önceki heceyi tekrarlamamak için boş bırak
+            aktif_hece = ""
+            aktif_syllabic = "single"
 
         pitch = note.find("pitch")
         if pitch is None:
@@ -191,31 +202,40 @@ def musicxml_oku(xml_yolu: Path) -> list[dict[str, Any]]:
             }
         )
 
-    # Ardışık heceleri syllabic etiketine göre birleştirip tam kelime üret
+    # Hece zincirlerini tam kelimeye birleştir
     kelime_buffer: list[str] = []
     kelime_indeksleri: list[tuple[int, int]] = []
     kelimeler: list[str] = []
-    start_idx = 0
+    start_idx: int | None = None
 
     for i, n in enumerate(ham_notalar):
         hece = n["hece"]
         syl = n["syllabic"]
         if not hece:
+            if kelime_buffer and start_idx is not None:
+                kelimeler.append("".join(kelime_buffer))
+                kelime_indeksleri.append((start_idx, i - 1))
+                kelime_buffer = []
+                start_idx = None
             continue
-        if syl in ("begin", "single") and kelime_buffer:
+
+        if syl in ("begin", "single") and kelime_buffer and start_idx is not None:
             kelimeler.append("".join(kelime_buffer))
             kelime_indeksleri.append((start_idx, i - 1))
             kelime_buffer = []
-            start_idx = i
-        if not kelime_buffer:
+            start_idx = None
+
+        if start_idx is None:
             start_idx = i
         kelime_buffer.append(hece.rstrip("-"))
-        if syl == "end" or hece.endswith("-") is False and syl == "single":
+
+        if syl == "end" or (syl == "single" and not hece.endswith("-")):
             kelimeler.append("".join(kelime_buffer))
             kelime_indeksleri.append((start_idx, i))
             kelime_buffer = []
+            start_idx = None
 
-    if kelime_buffer:
+    if kelime_buffer and start_idx is not None:
         kelimeler.append("".join(kelime_buffer))
         kelime_indeksleri.append((start_idx, len(ham_notalar) - 1))
 
@@ -244,6 +264,19 @@ def musicxml_oku(xml_yolu: Path) -> list[dict[str, Any]]:
     return sonuc
 
 
+def kelime_temaya_uyuyor_mu(kelime_norm: str, kok_norm: set[str]) -> bool:
+    """Tek harfli/kısa hecelerin yanlış eşleşmesini önleyen güvenli kök kontrolü."""
+    if not kelime_norm or len(kelime_norm) < 3:
+        return False
+    tokens = [t for t in kelime_norm.split() if len(t) >= 3]
+    for kok in kok_norm:
+        if len(kok) < 3:
+            continue
+        if any(tok.startswith(kok) or kok == tok for tok in tokens):
+            return True
+    return False
+
+
 # ---------------------------------------------------------------------------
 # 4. Örnek Veri Seti, Tema Sözlüğü ve Streamlit Arayüzü
 # ---------------------------------------------------------------------------
@@ -260,10 +293,10 @@ DUR OLMAK: Uzakta kalmak, ayrılmak""",
 }
 
 TEMA_SOZLUGU: dict[str, set[str]] = {
-    "Sevgi": {"sevgi", "sev", "yar", "gul", "bulbul", "canan", "gonul"},
-    "Ayrılık": {"ayrilik", "ayril", "derd", "gam", "hasret", "gurbet", "uzak"},
-    "Doğa / Mekân": {"dag", "basinda", "pinar", "bahce", "ova", "yayla", "selvi"},
-    "Tasavvuf / Nefes": {"adem", "havva", "hak", "nida", "cennet", "pir", "eren"},
+    "Sevgi": {"sevgi", "sevd", "yar", "gul", "bulbul", "canan", "gonul", "ask"},
+    "Ayrılık": {"ayril", "derd", "gam", "hasret", "gurbet", "uzak", "figan"},
+    "Doğa / Mekân": {"dag", "pinar", "bahce", "ova", "yayla", "selvi", "cennet"},
+    "Tasavvuf / Nefes": {"adem", "havva", "hak", "nida", "pir", "eren", "teala"},
     "Tören / Düğün": {"gelin", "dugun", "kina", "nikah", "toy", "halay"},
 }
 
@@ -306,28 +339,24 @@ def main() -> None:
         with st.container(border=True):
             st.markdown(f"### {tema}")
             kok_norm = {tr_normalize(k) for k in kokler}
-            eslesen = [
-                n for n in hizalanan
-                if any(k in n["kelime_norm"] or n["kelime_norm"] in k for k in kok_norm if k)
-            ]
+            eslesen = [n for n in hizalanan if kelime_temaya_uyuyor_mu(n["kelime_norm"], kok_norm)]
             if not eslesen:
-                st.info("Seçili MusicXML dosyasında bu temaya uyan kelime bulunamadı.")
+                st.info("Seçili MusicXML dosyasında bu temaya uyan tam/kök kelime bulunamadı.")
                 continue
 
             ort_derece = round(sum(n["derece"] for n in eslesen) / len(eslesen), 2)
-            tespit_edilen_kelimeler = sorted(dict.fromkeys(n["kelime"] for n in eslesen))
+            tespit_edilen_kelimeler = list(dict.fromkeys(n["kelime"] for n in eslesen if len(tr_normalize(n["kelime"])) >= 3))
 
             col1, col2 = st.columns([1, 2])
             with col1:
                 st.metric("Ortalama Dizi Derecesi", ort_derece)
                 st.write("**Tespit edilen kelimeler:**", ", ".join(tespit_edilen_kelimeler))
             with col2:
-                st.bar_chart(
-                    pd.DataFrame(
-                        {"Derece": [n["derece"] for n in eslesen]},
-                        index=[f"{n['kelime']} ({n['hece']})" for n in eslesen],
-                    )
+                grafik_df = pd.DataFrame(
+                    {"Derece": [n["derece"] for n in eslesen]},
+                    index=[f"{n['kelime']} ({n['hece']})" for n in eslesen],
                 )
+                st.bar_chart(grafik_df)
 
             yapilar = eslesen_yapilari_bul([n["koma"] for n in eslesen])
             if yapilar:

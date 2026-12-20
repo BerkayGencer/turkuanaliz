@@ -1,8 +1,7 @@
 # -*- coding: utf-8 -*-
 """veri_olustur.py — makam tablosu; 48 kaydı doğrudan üretir.
 
-app.py bu dosyadan turkuleri_uret() çağırır. veri.json, sozler.txt gibi ara
-dosya yoktur; sözler sozler.py içindedir.
+app.py bu dosyadan turkuleri_uret() çağırır. Sözler sozler.py içindedir.
 """
 
 from __future__ import annotations
@@ -61,7 +60,7 @@ MAKAM_LISTESI = [
 ]
 
 
-def turkuleri_uret() -> list[dict]:
+def turkuleri_uret() -> list:
     """Uygulamanın okuyacağı 48 kayıt. Diske yazmaz, listeyi döndürür."""
     turkuler = []
     for i, ad, makam, ikincil in MAKAM_LISTESI:
@@ -79,8 +78,8 @@ def turkuleri_uret() -> list[dict]:
     return turkuler
 
 
-def eksikler() -> list[str]:
-    """Arayüzdeki denetim paneli için: boş söz, tanınmayan makam."""
+def eksikler() -> list:
+    """Denetim paneli için: boş söz, tanınmayan makam."""
     import nazariye
     bilinen = {m.casefold() for m in nazariye.MAKAMLAR}
     sorun = []

@@ -613,6 +613,22 @@ def kontrol() -> None:
         print("(Nota analizi sekmesi bu türküler için dosya yükleme kutusu açar; "
               "hata değil.)")
 
-
+def turkuleri_uret() -> list[dict]:
+    """Uygulamanın okuyacağı kayıt listesi. Diske yazmaz, doğrudan döndürür."""
+    turkuler = []
+    for i, ad, makam, ikincil in MAKAM_LISTESI:
+        kayit = {
+            "id": i,
+            "adi": ad,
+            "makam": makam,
+            "karar": "",
+            "dizi": [],
+            "sozler": SOZLER.get(i, "").strip(),
+            "musicxml": f"nota/{i:02d}.musicxml",
+        }
+        if ikincil:
+            kayit["ikincil_makam"] = ikincil
+        turkuler.append(kayit)
+    return turkuler
 if __name__ == "__main__":
     kontrol() if "--kontrol" in sys.argv else olustur()

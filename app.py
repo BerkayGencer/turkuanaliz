@@ -2,8 +2,9 @@
 """app.py — Amasya Türküleri tema ve makam analizi (Streamlit).
 
 app.py ile aynı kök dizinde bulunması gerekenler:
-    veri_olustur.py, sozler.py, nazariye.py, tema.py, musicxml.py,
-    analiz.py, requirements.txt
+    sozler.py, nazariye.py, tema.py, musicxml.py, analiz.py, requirements.txt
+
+veri_olustur.py GEREKMEZ: makam tablosu ve kayıt üretimi bu dosyanın içinde.
 """
 
 from __future__ import annotations
@@ -15,42 +16,125 @@ import plotly.graph_objects as go
 import streamlit as st
 
 BURASI = Path(__file__).resolve().parent
+
 GEREKLI = ["app.py", "sozler.py", "nazariye.py", "tema.py",
            "musicxml.py", "analiz.py", "requirements.txt"]
 
+# ------------------------------------------------------------------ import
 _MODUL_HATA = None
 try:
     import analiz
     import musicxml
     import nazariye
     import tema
-except Exception as _h:
+    from sozler import SOZLER
+except Exception as _h:                                    # noqa: BLE001
     _MODUL_HATA = f"Proje modülleri import edilemedi: {_h}"
     analiz = musicxml = nazariye = tema = None
+    SOZLER = {}
 
-_VERI_HATA = None
-try:
-    import veri_olustur
-except Exception as _h:
-    veri_olustur = None
-    _VERI_HATA = (f"`veri_olustur.py` import edilemedi ({_h}). Dosya app.py "
-                  "ile aynı kök dizinde olmalı ve adı birebir "
-                  "`veri_olustur.py` olmalı.")
+
+# ------------------------------------------------------------ makam tablosu
+MAKAM_LISTESI = [
+    (1, "Adem Havva'yı Yarattı", "Hüseyni", ""),
+    (2, "Allah Allah Dedik Ata Bindirdik", "Hüseyni", ""),
+    (3, "Amasya'nın Dağları", "Uşşak", "Hicaz"),
+    (4, "Amasyalı Zileli", "Uşşak", ""),
+    (5, "Bahçeye Getirdi Bir Canan Bizi", "Hüseyni", ""),
+    (6, "Bana Cevreyleyip Geyip Dokunma", "Uşşak", ""),
+    (7, "Ben Bir Çakı Bıçağıyım", "Uşşak", ""),
+    (8, "Ben De Çıktım Fodullu'nun Üstüne", "Hüseyni", ""),
+    (9, "Bugün Benim Efkarım Var Zarım Var", "Hicaz", ""),
+    (10, "Bulguru Kaynatırlar", "Hüseyni", ""),
+    (11, "Çakallar'dan İner Vermiş Kömürü", "Bayati Şiraz", ""),
+    (12, "Çıktım Kavak Dalına", "Karcığar", ""),
+    (13, "Çıktım Yaylaları Gezdim", "Hüseyni", ""),
+    (14, "Dağdan Kestim Çınarı", "Gülizar", ""),
+    (15, "Dedem Beni Bir Bahçeye Gönderdi", "Hüseyni", ""),
+    (16, "Değirmen Önünde Bir Böyük Tarla", "Uşşak", ""),
+    (17, "Dem Be Dem Karşıma Gelen Bülbül", "Uşşak", ""),
+    (18, "Dostun Bahçasına Girsem", "Hüseyni", ""),
+    (19, "Eğlen Sana Bir Nasihat Edeyim", "Gülizar", ""),
+    (20, "Eşimden Ayrıldım Yamandır Halim", "Uşşak", ""),
+    (21, "Evleri Görünüyor", "Çargâh", ""),
+    (22, "Evlerine Vardım Kapı Sürgülü", "Karcığar", ""),
+    (23, "Felek Şad Olacak Günün Görmedim", "Hüseyni", ""),
+    (24, "Geldiğiniz Evler Dolu Olsun Nurdan", "Hüseyni", ""),
+    (25, "Geline Bakın Geline", "Karcığar", ""),
+    (26, "Gelmiş İken Bu Elleri Gezerim", "Nikriz", ""),
+    (27, "Gidersen Göndereyim", "Hüseyni", ""),
+    (28, "Gidiyom Deme Bana", "Uşşak", ""),
+    (29, "Gökyüzünde Bölük Bölük Turnalar", "Hüseyni", ""),
+    (30, "Halay Çekin Düzülsün", "Karcığar", ""),
+    (31, "Hay Edüben Meydan Harman Başında Duran", "Hüseyni", ""),
+    (32, "İnce Çayır Biçilmez", "Hicaz", ""),
+    (33, "Kafunun Hitabı İzhar Olmadan", "Uşşak", ""),
+    (34, "Karşıdadır Evleri", "Hüseyni", ""),
+    (35, "Kız Pınar Başında Testi Doldurur", "Karcığar", ""),
+    (36, "Kilo Kilo Elmalar", "Rast", ""),
+    (37, "Mail Oldum Hub Cemale Bakmaya", "Muhalif", ""),
+    (38, "Meryem Suya Gidiyor", "Çargâh", "Bayati Şiraz"),
+    (39, "Pencerede Perde Ben", "Mahur", ""),
+    (40, "Pınarın Başına Taş Ben Olayım", "Hüseyni", ""),
+    (41, "Sabah Oldu Kaynanam Geldi", "Karcığar", ""),
+    (42, "Sabahtan Uğradım Pir Divanına", "Kürdi", ""),
+    (43, "Selam Verdik Kadem Bastık", "Hüseyni", ""),
+    (44, "Tek Kapıdan Çıktım Yüzüm Peçeli", "Hicaz", ""),
+    (45, "Tokat'ın Mezerliği", "Uşşak", ""),
+    (46, "Türkiyemiz Şeref Buldu", "Hüseyni", ""),
+    (47, "Yazı Yazdım Sokuya", "Karcığar", ""),
+    (48, "Yüce Dağ Başında Koyun Güderken", "Basit Suzinak", ""),
+]
+
+
+def turkuleri_uret() -> list:
+    """48 kaydı bellekte üretir; diske hiçbir şey yazmaz."""
+    turkuler = []
+    for i, ad, makam, ikincil in MAKAM_LISTESI:
+        kayit = {
+            "id": i,
+            "adi": ad,
+            "makam": makam,
+            "karar": "",
+            "dizi": [],
+            "sozler": str(SOZLER.get(i, "")).strip(),
+        }
+        if ikincil:
+            kayit["ikincil_makam"] = ikincil
+        turkuler.append(kayit)
+    return turkuler
+
+
+def veri_eksikleri() -> list:
+    """Denetim paneli: boş söz, tanınmayan makam adı."""
+    if nazariye is None:
+        return ["nazariye.py yüklenmediği için makam adları denetlenemedi"]
+    bilinen = {m.casefold() for m in nazariye.MAKAMLAR}
+    sorun = []
+    for i, ad, makam, ikincil in MAKAM_LISTESI:
+        if not str(SOZLER.get(i, "")).strip():
+            sorun.append(f"{i:02d} · söz boş")
+        for m in (makam, ikincil):
+            if m and m.casefold() not in bilinen:
+                sorun.append(f"{i:02d} · '{m}' tanınmıyor")
+    return sorun
+
 
 st.set_page_config(page_title="Amasya Türküleri Analizi",
                    page_icon="🎵", layout="wide")
 
 
+# ------------------------------------------------------------------ veri
 @st.cache_data(show_spinner=False)
 def veri_yukle() -> dict:
-    if veri_olustur is None:
-        return {"turkuler": [], "_hata": _VERI_HATA}
+    if _MODUL_HATA:
+        return {"turkuler": [], "_hata": _MODUL_HATA}
     try:
-        turkuler = veri_olustur.turkuleri_uret()
-    except Exception as hata:
+        turkuler = turkuleri_uret()
+    except Exception as hata:                              # noqa: BLE001
         return {"turkuler": [], "_hata": f"Veri üretilemedi: {hata}"}
     if not turkuler:
-        return {"turkuler": [], "_hata": "veri_olustur.py boş liste döndürdü."}
+        return {"turkuler": [], "_hata": "Kayıt listesi boş."}
     return {"turkuler": turkuler}
 
 
@@ -115,20 +199,44 @@ def tema_cesni_tablosu(kelime_df: pd.DataFrame, tk: str) -> pd.DataFrame:
 def dosya_paneli(turkuler: list, hata) -> None:
     """Sol menüdeki dosya denetimi; st.stop() çağrılmadan önce çizilir."""
     with st.sidebar.expander("Dosya denetimi", expanded=bool(hata)):
+        eksik = []
         for ad in GEREKLI:
-            ok = (BURASI / ad).exists()
-            st.write(("✅ " if ok else "❌ ") + f"`{ad}`")
-        if veri_olustur is not None:
+            var = (BURASI / ad).exists()
+            if not var:
+                eksik.append(ad)
+            st.write(("✅ " if var else "❌ ") + f"`{ad}`")
+
+        try:
+            adlar = sorted(p.name for p in BURASI.iterdir()
+                           if p.name not in (".git", "__pycache__"))
+        except OSError as e:
+            adlar = [f"(okunamadı: {e})"]
+
+        if eksik:
+            st.markdown("**Sunucudaki gerçek adlar**")
+            st.code("\n".join(adlar) if adlar else "(dizin boş)")
+            for ad in eksik:
+                hedef = ad.lower().replace("-", "_").replace(" ", "")
+                yakin = [a for a in adlar
+                         if a.lower().replace("-", "_").replace(" ", "") == hedef]
+                if yakin:
+                    st.warning(f"`{ad}` yerine şunlar var: "
+                               + ", ".join(f"`{x}`" for x in yakin))
+
+        if not _MODUL_HATA:
             try:
-                sorun = veri_olustur.eksikler()
+                sorun = veri_eksikleri()
                 st.write("Veri sorunu: "
                          + ("; ".join(sorun) if sorun else "yok"))
-            except Exception as h:
+            except Exception as h:                          # noqa: BLE001
                 st.write(f"Veri denetimi çalışmadı: {h}")
+
         st.write(f"Kayıt sayısı: **{len(turkuler)}**")
         if nazariye is not None:
             st.write("Doğrulanmamış makam: "
                      + (", ".join(nazariye.dogrulanmamis_makamlar()) or "—"))
+        if hata:
+            st.error(hata)
         if st.button("Önbelleği temizle"):
             st.cache_data.clear()
             st.rerun()
@@ -243,9 +351,10 @@ def main() -> None:
     with t_nota:
         st.subheader("MusicXML nota analizi")
         yuklenen = st.file_uploader("MusicXML / XML / MXL yükle",
-                                    type=["xml", "musicxml", "mxl"])
+                                   type=["xml", "musicxml", "mxl"])
         yontem = "lyric"
-        if st.checkbox("Lyric etiketi yoksa sezgisel hizalama kullan (deneysel)"):
+        if st.checkbox("Lyric etiketi yoksa sezgisel hizalama kullan "
+                       "(deneysel)"):
             yontem = "sezgi"
 
         if yuklenen is None:
@@ -253,7 +362,7 @@ def main() -> None:
         else:
             try:
                 nota = musicxml.parse(yuklenen.getvalue())
-            except Exception as h:
+            except Exception as h:                          # noqa: BLE001
                 st.error(f"Dosya ayrıştırılamadı: {h}")
                 st.stop()
 
@@ -265,7 +374,7 @@ def main() -> None:
             try:
                 kelime_df = analiz.nota_tablosu(
                     nota, dizi, yontem=yontem, sozler=turku.get("sozler", ""))
-            except Exception as h:
+            except Exception as h:                          # noqa: BLE001
                 st.error(f"Analiz çalışmadı: {h}")
                 st.stop()
 
@@ -275,7 +384,8 @@ def main() -> None:
                 st.markdown("**Kelime → nota hizalaması (ilk 30 satır)**")
                 st.dataframe(kelime_df.head(30), hide_index=True)
                 st.markdown("**Hizalama kalitesi**")
-                st.dataframe(analiz.hizalama_raporu(kelime_df), hide_index=True)
+                st.dataframe(analiz.hizalama_raporu(kelime_df),
+                             hide_index=True)
 
                 g = tema_ortalamalari(kelime_df)
                 if g.empty:
@@ -319,8 +429,8 @@ def main() -> None:
                             if not alt_g.empty:
                                 s = alt_g.iloc[0]
                                 st.write(
-                                    f"**Ortalama:** {s['ort_derece']:.2f}. derece "
-                                    f"(SS {s['ss_derece']:.2f}) · "
+                                    f"**Ortalama:** {s['ort_derece']:.2f}. "
+                                    f"derece (SS {s['ss_derece']:.2f}) · "
                                     f"{s['ort_koma']:.1f} koma "
                                     f"(SS {s['ss_koma']:.1f}) · n = {int(s['n'])}")
                             cdf = tema_cesni_tablosu(kelime_df, tk)

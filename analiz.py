@@ -29,7 +29,7 @@ def sozcukler(metin: str) -> list[str]:
     return _KELIME.findall(metin or "")
 
 
-def _oransal_pay(adet: int, agirliklar: list[int]) -> list[int]:
+def _oransal_pay(adet: int, agirliklar: list) -> list[int]:
     if adet <= 0 or not agirliklar:
         return [0] * len(agirliklar)
     ag = [max(1, int(a)) for a in agirliklar]
@@ -38,13 +38,14 @@ def _oransal_pay(adet: int, agirliklar: list[int]) -> list[int]:
     pay = [int(math.floor(h)) for h in ham]
     kalan = adet - sum(pay)
     if kalan > 0:
-        sira = sorted(range(len(ham)), key=lambda i: ham[i] - pay[i], reverse=True)
+        sira = sorted(range(len(ham)), key=lambda i: ham[i] - pay[i],
+                      reverse=True)
         for i in sira[:kalan]:
             pay[i] += 1
     return pay
 
 
-def derece_tablosu(dizi: list[str]) -> list[tuple[float, str, int]]:
+def derece_tablosu(dizi: list) -> list:
     karar = nazariye.koma(dizi[0])
     temel = [nazariye.koma(p) - karar for p in dizi]
     tablo = []
@@ -60,8 +61,8 @@ def _esle(koma_deger: float, tablo) -> dict:
             "sapma": round(koma_deger - en[0], 2)}
 
 
-def _lyric_heceler(df: pd.DataFrame) -> list[dict]:
-    heceler: list[dict] = []
+def _lyric_heceler(df: pd.DataFrame) -> list:
+    heceler: list = []
     for i, r in df.iterrows():
         hece = str(r.get("hece") or "").strip()
         if hece:
@@ -76,10 +77,10 @@ def _lyric_heceler(df: pd.DataFrame) -> list[dict]:
     return heceler
 
 
-def _lyric_gruplar(df: pd.DataFrame) -> list[tuple[str, list[int]]]:
-    gruplar: list[tuple[str, list[int]]] = []
-    metin: list[str] = []
-    idx: list[int] = []
+def _lyric_gruplar(df: pd.DataFrame) -> list:
+    gruplar: list = []
+    metin: list = []
+    idx: list = []
 
     def kapat():
         nonlocal metin, idx
@@ -110,8 +111,7 @@ def _lyric_gruplar(df: pd.DataFrame) -> list[tuple[str, list[int]]]:
     return gruplar
 
 
-def _sezgi_gruplar(df: pd.DataFrame,
-                   sozler: str = "") -> list[tuple[str, list[int]]]:
+def _sezgi_gruplar(df: pd.DataFrame, sozler: str = "") -> list:
     indeksler = list(df.index)
     kelimeler = sozcukler(sozler)
 
@@ -137,7 +137,7 @@ def _sezgi_gruplar(df: pd.DataFrame,
     return gruplar
 
 
-def nota_tablosu(nota, dizi: list[str], yontem: str = "lyric",
+def nota_tablosu(nota, dizi: list, yontem: str = "lyric",
                  sozler: str = "") -> pd.DataFrame:
     df = nota["notes"] if isinstance(nota, dict) else nota
     if df is None or len(df) == 0:
@@ -160,7 +160,8 @@ def nota_tablosu(nota, dizi: list[str], yontem: str = "lyric",
             gozlem = float(df.at[i, "koma"]) - karar_koma
             es = _esle(gozlem, tablo)
             satirlar.append({"kelime": kelime, "perde": es["perde"],
-                             "derece": es["derece"], "koma": round(es["koma"], 2),
+                             "derece": es["derece"],
+                             "koma": round(es["koma"], 2),
                              "gozlem_koma": round(gozlem, 2),
                              "sapma": es["sapma"],
                              "sure": float(df.at[i, "sure"]),
@@ -169,12 +170,11 @@ def nota_tablosu(nota, dizi: list[str], yontem: str = "lyric",
     return pd.DataFrame(satirlar)
 
 
-def cesni_esles(perdeler, en_iyi: int = 12) -> list[dict]:
+def cesni_esles(perdeler, en_iyi: int = 12) -> list:
     return nazariye.cesni_esles(perdeler, en_iyi=en_iyi)
 
 
-def tema_cesnileri(kelime_df: pd.DataFrame,
-                   en_iyi: int = 12) -> dict[str, list[dict]]:
+def tema_cesnileri(kelime_df: pd.DataFrame, en_iyi: int = 12) -> dict:
     if kelime_df is None or kelime_df.empty:
         return {}
     df = kelime_df.copy()

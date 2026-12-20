@@ -1,31 +1,172 @@
-{
-  "turkuler": [
-    {
-      "id": 1,
-      "adi": "Adem Havva'yı Yarattı",
-      "makam": "Hüseyni",
-      "karar": "Dügâh",
-      "dizi": [],
-      "sozler": "ADEM HAVVA'YI YARATTI ADEM HAVVA'YA EL UZATTI HAK TEALADAN NIDA ERDI\nHAVVA ANAYI GELİN ETTİLER CENETTE DÜĞÜN ETTİLER\nÜÇ MELEK ORTAYA ÇIKARTTILAR YAKUT MÜCEVHER TAKTILAR YÜZÜNÜN NİKABINI AÇTILAR\nELİNE GINA YAKTILAR GÖZÜNE SÜRME ÇEKTİLER YANAĞINA KEKÜLLER KESTİLER\nİNCİ TAKDILAR BOYNUNA VERDILER ADEM ATANIN KOYNUNA DÜNYA GELMEDİ AYNINA",
-      "musicxml": "nota/01.musicxml"
-    },
-    {
-      "id": 3,
-      "adi": "Amasya'nın Dağları",
-      "makam": "Uşşak",
-      "karar": "Dügâh",
-      "dizi": [],
-      "sozler": "AMASYA'NIN DAĞLARI ÜZÜMLÜDÜR BAĞLARI PEK HOŞUMA GİDİYOR SAÇLARİNİN BAĞLARI\nHAYDİ HAYDİ CİMDALLI KIZLAR GİYER BİNDALLI GÖNÜL GÜZELE BAĞLI ŞİMDİ KIZLAR İLVANLI\nKÖŞE BAŞI MEYHANE ASMADANDIR KAPUSU BEN GÖZÜME ALDIRDIM ON BEŞ SENE MAPUSU",
-      "musicxml": ""
-    },
-    {
-      "id": 26,
-      "adi": "Gelmiş İken Bu Elleri Gezerim",
-      "makam": "Nikriz",
-      "karar": "Dügâh",
-      "dizi": [],
-      "sozler": "(ah) GELMİŞ İKEN BU ELLERİ GEZERİM ÖLÜM İLE AYRILIĞIN ELİNDEN (efendim ey ey) DERTLİ YOK Kİ ŞU DERDİMİ YAZAYIM ÖLÜMÜNEN AYRILIĞIN ELİNDEN (efendim ey ey)\n(ah) ÖLÜM YOLU ÜSTÜMÜZE UĞRATTI CİĞERİMİ DOĞUZ DOĞUZ DOĞRATTI (efendim ey ey) AYRILIK DA YAŞIN YAŞIN AĞLATTI ÖLÜMÜNEN AYRILIĞIN ELİNDEN (efendim ey ey)",
-      "musicxml": ""
-    }
-  ]
-}
+"""sozler.txt + gömülü makam tablosu -> veri.json
+
+sozler.txt biçimi:
+    === 1 ===
+    ADEM HAVVA'YI YARATTI
+    ADEM HAVVA'YA EL UZATTI
+    ...
+    === 2 ===
+    ALLAH ALLAH DEDİK ATA BİNDİRDİK
+    ...
+
+Kullanım:
+    python veri_olustur.py            # sozler.txt -> veri.json
+    python veri_olustur.py --kontrol  # mevcut veri.json'u denetle
+"""
+
+import json
+import re
+import sys
+from pathlib import Path
+
+BURASI = Path(__file__).resolve().parent
+SOZLER = BURASI / "sozler.txt"
+VERI = BURASI / "veri.json"
+
+# (id, ad, makam, ikincil makam) — ikincil: göçürmeli/geçişli türkülerde 2. makam
+MAKAM_LISTESI = [
+    (1, "Adem Havva'yı Yarattı", "Hüseyni", ""),
+    (2, "Allah Allah Dedik Ata Bindirdik", "Hüseyni", ""),
+    (3, "Amasya'nın Dağları", "Uşşak", "Hicaz"),
+    (4, "Amasyalı Zileli", "Uşşak", ""),
+    (5, "Bahçeye Getirdi Bir Canan Bizi", "Hüseyni", ""),
+    (6, "Bana Cevreyleyip Geyip Dokunma", "Uşşak", ""),
+    (7, "Ben Bir Çakı Bıçağıyım", "Uşşak", ""),
+    (8, "Ben De Çıktım Fodullu'nun Üstüne", "Hüseyni", ""),
+    (9, "Bugün Benim Efkarım Var Zarım Var", "Hicaz", ""),
+    (10, "Bulguru Kaynatırlar", "Hüseyni", ""),
+    (11, "Çakallar'dan İner Vermiş Kömürü", "Bayati Şiraz", ""),
+    (12, "Çıktım Kavak Dalına", "Karcığar", ""),
+    (13, "Çıktım Yaylaları Gezdim", "Hüseyni", ""),
+    (14, "Dağdan Kestim Çınarı", "Gülizar", ""),
+    (15, "Dedem Beni Bir Bahçeye Gönderdi", "Hüseyni", ""),
+    (16, "Değirmen Önünde Bir Böyük Tarla", "Uşşak", ""),
+    (17, "Dem Be Dem Karşıma Gelen Bülbül", "Uşşak", ""),
+    (18, "Dostun Bahçesine Girsem", "Hüseyni", ""),
+    (19, "Eğlen Sana Bir Nasihat Edeyim", "Gülizar", ""),
+    (20, "Eşimden Ayrıldım Yamandır Halim", "Uşşak", ""),
+    (21, "Evleri Görünüyor", "Çargâh", ""),
+    (22, "Evlerine Vardım Kapı Sürgülü", "Karcığar", ""),
+    (23, "Felek Şad Olacak Günün Görmedim", "Hüseyni", ""),
+    (24, "Geldiğiniz Evler Dol'olsun Nurdan", "Hüseyni", ""),
+    (25, "Geline Bakın Geline", "Karcığar", ""),
+    (26, "Gelmiş İken Bu Elleri Gezerim", "Nikriz", ""),
+    (27, "Gidersen Göndüreyim", "Hüseyni", ""),
+    (28, "Gidiyom Deme Bana", "Uşşak", ""),
+    (29, "Gökyüzünde Bölük Bölük Turnalar", "Hüseyni", ""),
+    (30, "Halay Çekin Düzülsün", "Karcığar", ""),
+    (31, "Hay Edüben Meydan Harman Başında Duran", "Hüseyni", ""),
+    (32, "İnce Çayır Biçilmez", "Hicaz", ""),
+    (33, "Kafunun Hitabı İzhar Olmadan", "Uşşak", ""),
+    (34, "Karşıdadır Evleri", "Hüseyni", ""),
+    (35, "Kız Pınar Başında Testi Doldurur", "Karcığar", ""),
+    (36, "Kilo Kilo Elmalar", "Rast", ""),
+    (37, "Mail Oldum Hub Cemale Bakmaya", "Muhalif", ""),
+    (38, "Meryem Suya Gidiyor", "Çargâh", "Bayati Şiraz"),
+    (39, "Pencerede Perde Ben", "Mahur", ""),
+    (40, "Pınarın Başına Taş Ben Olayım", "Hüseyni", ""),
+    (41, "Sabah Oldu Kaynanam Geldi", "Karcığar", ""),
+    (42, "Sabahtan Uğradım Pir Divanına", "Kürdi", ""),
+    (43, "Selam Verdik Kadem Bastık", "Hüseyni", ""),
+    (44, "Tek Kapıdan Çıktım Yüzüm Peçeli", "Hicaz", ""),
+    (45, "Tokat'ın Mezerliği", "Uşşak", ""),
+    (46, "Türkiyemiz Şeref Buldu", "Hüseyni", ""),
+    (47, "Yazı Yazdım Sokuya", "Karcığar", ""),
+    (48, "Yüce Dağ Başında Koyun Güderken", "Basit Suzinak", ""),
+]
+
+BLOK = re.compile(r"^[ \t]*===[ \t]*(\d+)[ \t]*===[ \t]*$", re.M)
+
+
+def bloklari_oku(yol: Path) -> dict[int, str]:
+    metin = yol.read_text(encoding="utf-8-sig")
+    parcalar = BLOK.split(metin)
+    sonuc = {}
+    for i in range(1, len(parcalar), 2):
+        sonuc[int(parcalar[i])] = parcalar[i + 1].strip()
+    return sonuc
+
+
+def olustur():
+    if not SOZLER.exists():
+        sys.exit(f"{SOZLER.name} bulunamadı. Sözleri '=== N ===' ayırıcılarıyla yaz.")
+    soz = bloklari_oku(SOZLER)
+
+    turkuler = []
+    for i, ad, makam, ikincil in MAKAM_LISTESI:
+        kayit = {
+            "id": i,
+            "adi": ad,
+            "makam": makam,
+            "karar": "",
+            "dizi": [],
+            "sozler": soz.get(i, ""),
+            "musicxml": f"nota/{i:02d}.musicxml",
+        }
+        if ikincil:
+            kayit["ikincil_makam"] = ikincil
+        turkuler.append(kayit)
+
+    VERI.write_text(json.dumps({"turkuler": turkuler}, ensure_ascii=False, indent=2),
+                    encoding="utf-8")
+    eksik = [t["id"] for t in turkuler if not t["sozler"]]
+    print(f"veri.json yazıldı — {len(turkuler)} türkü.")
+    if eksik:
+        print("Sözü boş kalan numaralar:", eksik)
+    print("Şimdi denetle:  python veri_olustur.py --kontrol")
+
+
+def kontrol():
+    if not VERI.exists():
+        sys.exit(f"{VERI} yok. Önce 'python veri_olustur.py' çalıştır.")
+    ham = VERI.read_bytes()
+    if ham[:3] == b"\xef\xbb\xbf":
+        print("UYARI: dosya BOM ile başlıyor. 'UTF-8 (BOM'suz)' olarak kaydet.")
+    try:
+        metin = ham.decode("utf-8")
+    except UnicodeDecodeError as e:
+        sys.exit(f"UYARI: dosya UTF-8 değil ({e}). Not Defteri'nde 'UTF-8' seçerek kaydet.")
+
+    try:
+        veri = json.loads(metin)
+    except json.JSONDecodeError as e:
+        satirlar = metin.splitlines()
+        hatali = satirlar[e.lineno - 1] if e.lineno <= len(satirlar) else ""
+        print(f"SÖZDİZİMİ HATASI — satır {e.lineno}, kolon {e.colno}: {e.msg}")
+        print("  " + hatali)
+        print("  " + " " * (e.colno - 1) + "^")
+        print("En sık nedeni: sondaki fazladan virgül, tek tırnak ya da eğik tırnak.")
+        sys.exit(1)
+
+    turkuler = veri.get("turkuler", [])
+    print(f"JSON geçerli — {len(turkuler)} kayıt.")
+    sorun = []
+    if len(turkuler) != 48:
+        sorun.append(f"48 yerine {len(turkuler)} kayıt var.")
+    idler = [t.get("id") for t in turkuler]
+    if len(set(idler)) != len(idler):
+        sorun.append("Tekrarlanan id var.")
+    try:
+        import nazariye
+        makamlar = {m.casefold() for m in nazariye.MAKAMLAR}
+        for t in turkuler:
+            for anahtar in ("makam", "ikincil_makam"):
+                m = t.get(anahtar)
+                if m and m.casefold() not in makamlar:
+                    sorun.append(f"{t['id']:02d} · '{m}' nazariye.MAKAMLAR'da yok.")
+    except ImportError:
+        print("(nazariye.py bulunamadı — makam adları denetlenmedi.)")
+
+    for t in turkuler:
+        for alan in ("id", "adi", "makam", "sozler"):
+            if not t.get(alan):
+                sorun.append(f"{t.get('id', '?')} · '{alan}' boş.")
+        mx = t.get("musicxml")
+        if mx and not (BURASI / mx).exists():
+            sorun.append(f"{t['id']:02d} · nota dosyası yok: {mx}")
+
+    print("\n".join("  - " + s for s in sorun) if sorun else "Sorun yok.")
+
+
+if __name__ == "__main__":
+    kontrol() if "--kontrol" in sys.argv else olustur()

@@ -15,8 +15,8 @@ import plotly.graph_objects as go
 import streamlit as st
 
 BURASI = Path(__file__).resolve().parent
-GEREKLI = ["app.py", "veri_olustur.py", "sozler.py", "nazariye.py",
-           "tema.py", "musicxml.py", "analiz.py", "requirements.txt"]
+GEREKLI = ["app.py", "sozler.py", "nazariye.py", "tema.py",
+           "musicxml.py", "analiz.py", "requirements.txt"]
 
 _MODUL_HATA = None
 try:

@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import re
+import tempfile
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
-import re
-import xml.etree.ElementTree as ET
 from typing import Any
+
+import pandas as pd
+import streamlit as st
 
 
 # ---------------------------------------------------------------------------
@@ -16,7 +20,7 @@ NAKARAT_PARANTEZ_DESENI = re.compile(r"\(([^)]+)\)")
 
 
 @dataclass
-class TurküKaydi:
+class TurkuKaydi:
     id: int
     baslik: str
     ana_sozler: list[str] = field(default_factory=list)
@@ -30,136 +34,131 @@ class TurküKaydi:
         }
     )
     nakarat_unlemler: list[dict[str, Any]] = field(default_factory=list)
-    temalar: list[dict[str, Any]] = field(default_factory=list)
-    makam_dizisi: dict[str, Any] = field(
-        default_factory=lambda: {"makam_adi": None, "dereceler_pest_tiz": [], "karar_derecesi": 1}
-    )
-    xml_dosyasi: str | None = None
     eksik_alan_uyarilari: list[str] = field(default_factory=list)
 
 
-def ham_metni_ayristir(turku_id: int, ham_blok: str) -> TurküKaydi:
-    """Sözlük/öykü/nakarat ayrımı yapar; 48. türküdeki boş PERVANE: satırını raporlar."""
+def ham_metni_ayristir(turku_id: int, ham_blok: str) -> TurkuKaydi:
+    """Sözlük/öykü/nakarat ayrımı yapar; boş sözlük satırlarını (ör. PERVANE:) raporlar."""
     satirlar = [s.strip() for s in ham_blok.strip().splitlines() if s.strip()]
     baslik = satirlar[0] if satirlar else f"Turku_{turku_id}"
-    kayit = TurküKaydi(id=turku_id, baslik=baslik, xml_dosyasi=f"turku_{turku_id:02d}.musicxml")
-
-    mod = "govde"
-    oyku_parcalari: list[str] = []
-    aciklama_parcalari: list[str] = []
+    kayit = TurkuKaydi(id=turku_id, baslik=baslik)
 
     for idx, satir in enumerate(satirlar[1:], start=1):
-        üst = satir.upper()
-        if üst.startswith("TÜRKÜNÜN ÖYKÜSÜ"):
-            mod = "oyku"
-            continue
-        if üst.startswith("KAYNAKLAR"):
-            mod = "kaynaklar"
-            continue
-        if üst.startswith("AÇIKLAMA"):
-            mod = "aciklama"
-            rest = satir.split(":", 1)[1].strip() if ":" in satir else ""
-            if rest:
-                aciklama_parcalari.append(rest)
-            continue
-        if üst.startswith("NOT:"):
-            kayit.sozluk_ve_oyku["notlar"].append(satir.split(":", 1)[1].strip())
-            continue
-
-        if mod == "oyku":
-            oyku_parcalari.append(satir)
-            continue
-        if mod == "kaynaklar":
-            kayit.sozluk_ve_oyku["kaynaklar"].append(satir)
-            continue
-        if mod == "aciklama":
-            aciklama_parcalari.append(satir)
-            continue
-
         m = SOZLUK_SATIR_DESENI.match(satir)
         if m and not satir.startswith("("):
             terim, tanim = m.group(1).strip(), m.group(2).strip()
             if not tanim:
-                kayit.eksik_alan_uyarilari.append(f"Bos/eksik alan: {terim} (satir {idx})")
+                kayit.eksik_alan_uyarilari.append(f"Boş/eksik alan: {terim} (satır {idx})")
             kayit.sozluk_ve_oyku["sozluk"][terim] = tanim
             continue
 
-        # Bağlama / nakarat ünlemlerini ayrı etikette tut
         unlemler = [u.strip() for u in NAKARAT_PARANTEZ_DESENI.findall(satir)]
         for u in unlemler:
             kayit.nakarat_unlemler.append({"satir": idx, "ifade": u})
 
-        temiz_dize = NAKARAT_PARANTEZ_DESENI.sub("", satir)
-        temiz_dize = re.sub(r"\s{2,}", " ", temiz_dize).strip()
-        if temiz_dize:
-            kayit.ana_sozler.append(temiz_dize)
-
-    if oyku_parcalari:
-        kayit.sozluk_ve_oyku["oyku"] = " ".join(oyku_parcalari)
-    if aciklama_parcalari:
-        kayit.sozluk_ve_oyku["aciklama"] = " ".join(aciklama_parcalari)
+        temiz = NAKARAT_PARANTEZ_DESENI.sub("", satir)
+        temiz = re.sub(r"\s{2,}", " ", temiz).strip()
+        if temiz:
+            kayit.ana_sozler.append(temiz)
 
     return kayit
 
 
 # ---------------------------------------------------------------------------
-# 2. Arel-Ezgi-Uzdilek Dörtlü / Beşli Kütüphanesi ve Aktarım
+# 2. Arel-Ezgi-Uzdilek Koma Tablosu ve Dörtlü/Beşli Aktarım
 # ---------------------------------------------------------------------------
 
-# Koma/değişiklik adımı (ör. 9 koma = tam ses yaklaşımı; gerçek uygulamada holden/koma tablosu kullanılır)
+# 1 Oktav = 53 Holderian koma yaklaşımı (C = 0)
+PERDE_KOMA_TABLOSU: dict[str, int] = {
+    "C": 0,   # Çargâh / Do
+    "D": 9,   # Re / Nevâ
+    "E": 18,  # Mi / Hüseynî
+    "F": 22,  # Fa / Acem
+    "G": 31,  # Sol / Gerdâniye
+    "A": 40,  # La / Dügâh (tiz)
+    "B": 49,  # Si / Segâh bölgesi
+}
+
 DORTLU_BESLI_KUTUPHANESI: dict[str, dict[str, Any]] = {
-    "cargah_5li": {"tip": "besli", "araliklar_koma": [9, 9, 4, 9]},
-    "buselik_4lu": {"tip": "dortlu", "araliklar_koma": [9, 4, 9]},
-    "kurdi_4lu": {"tip": "dortlu", "araliklar_koma": [4, 9, 9]},
-    "hicaz_4lu": {"tip": "dortlu", "araliklar_koma": [5, 12, 5]},
-    "ussak_4lu": {"tip": "dortlu", "araliklar_koma": [8, 5, 9]},
-    "rast_5li": {"tip": "besli", "araliklar_koma": [9, 8, 5, 9]},
+    "Çargâh Beşlisi": {"tip": "Beşli", "araliklar_koma": [9, 9, 4, 9]},
+    "Buselik Dörtlüsü": {"tip": "Dörtlü", "araliklar_koma": [9, 4, 9]},
+    "Kürdî Dörtlüsü": {"tip": "Dörtlü", "araliklar_koma": [4, 9, 9]},
+    "Hicaz Dörtlüsü": {"tip": "Dörtlü", "araliklar_koma": [5, 12, 5]},
+    "Uşşak Dörtlüsü": {"tip": "Dörtlü", "araliklar_koma": [8, 5, 9]},
+    "Rast Beşlisi": {"tip": "Beşli", "araliklar_koma": [9, 8, 5, 9]},
 }
 
 
 def yapiyi_aktar(yapi_adi: str, eksen_koma: int = 0) -> list[int]:
-    """Dörtlü/beşli aralığını sabit perdeye bağlı kalmadan istenen eksene aktarır."""
     tanim = DORTLU_BESLI_KUTUPHANESI[yapi_adi]
     konum = eksen_koma
-    dereceler = [konum]
+    perdeler = [konum]
     for adim in tanim["araliklar_koma"]:
         konum += adim
-        dereceler.append(konum)
-    return dereceler
+        perdeler.append(konum)
+    return perdeler
 
 
-def eslesen_yapilari_bul(dereceler_pest_tiz: list[int], eksen_adaylari: list[int] | None = None) -> list[dict[str, Any]]:
-    """Verilen derece kümesiyle örtüşen aktarılmış dörtlü/beşli yapıları listeler."""
-    hedef_kume = set(dereceler_pest_tiz)
-    adaylar = eksen_adaylari if eksen_adaylari is not None else sorted(set(dereceler_pest_tiz))
+def musicxml_alter_to_koma(step: str, alter_str: str) -> int:
+    """MusicXML <step> ve <alter> (yarım ses = ~4.5 koma, 1 koma ≈ 0.22) değerini komaya çevirir."""
+    taban = PERDE_KOMA_TABLOSU.get(step.upper(), 0)
+    try:
+        alter_val = float(alter_str)
+    except ValueError:
+        alter_val = 0.0
+    # -0.22 (1 koma bemol) -> -1 koma; -1.0 (tam bemol) -> -4 koma (yaklaşık)
+    koma_farki = round(alter_val * 4.5)
+    return taban + koma_farki
+
+
+def eslesen_yapilari_bul(dereceler_koma: list[int]) -> list[dict[str, Any]]:
+    hedef = set(dereceler_koma)
+    aday_eksenler = sorted(hedef)
     eslesmeler: list[dict[str, Any]] = []
-
     for ad in DORTLU_BESLI_KUTUPHANESI:
-        for eksen in adaylar:
-            aktarilmis = set(yapiyi_aktar(ad, eksen_koma=eksen))
-            ortak = sorted(hedef_kume & aktarilmis)
+        for eksen in aday_eksenler:
+            aktarilmis = set(yapiyi_aktar(ad, eksen))
+            ortak = sorted(hedef & aktarilmis)
             if len(ortak) >= 3:
                 eslesmeler.append(
                     {
-                        "yapi": ad,
-                        "aktarim_ekseni": eksen,
-                        "ortak_dereceler": ortak,
-                        "ortusme_orani": round(len(ortak) / len(aktarilmis), 2),
+                        "Yapı": ad,
+                        "Aktarım Ekseni (koma)": eksen,
+                        "Ortak Perdeler": str(ortak),
+                        "Örtüşme": f"{len(ortak)}/{len(aktarilmis)}",
                     }
                 )
     return eslesmeler
 
 
 # ---------------------------------------------------------------------------
-# 3. MusicXML Hizalama ve Tema Özeti (Örnek Doğrulama Katmanı)
+# 3. Geçici Örnek MusicXML Üretici & Hizalayıcı (Uçtan Uca Test)
 # ---------------------------------------------------------------------------
 
-def musicxml_hece_derecelerini_oku(xml_yolu: Path, makam_derece_haritasi: dict[str, int]) -> list[tuple[str, int]]:
-    """Toleranslı lyric-to-note okuma: uzatmalar/süslemeler önceki heceye bağlanır."""
+ORNEK_MUSICXML = """<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="3.1">
+  <part id="P1">
+    <measure number="1">
+      <note><pitch><step>C</step><octave>4</octave></pitch><lyric><text>Yüce</text></lyric></note>
+      <note><pitch><step>D</step><octave>4</octave></pitch><lyric><text>dağ</text></lyric></note>
+      <note><pitch><step>E</step><alter>-0.22</alter><octave>4</octave></pitch><lyric><text>başında</text></lyric></note>
+      <note><pitch><step>F</step><octave>4</octave></pitch><lyric><text>ayrılık</text></lyric></note>
+      <note><pitch><step>G</step><octave>4</octave></pitch><lyric><text>sevgi</text></lyric></note>
+      <note><pitch><step>D</step><octave>4</octave></pitch><lyric><text>yar</text></lyric></note>
+      <note><pitch><step>C</step><octave>4</octave></pitch><lyric><text>bülbül</text></lyric></note>
+    </measure>
+  </part>
+</score-partwise>
+"""
+
+
+def musicxml_oku(xml_yolu: Path) -> list[dict[str, Any]]:
     root = ET.parse(xml_yolu).getroot()
-    sonuc: list[tuple[str, int]] = []
+    sonuc: list[dict[str, Any]] = []
     aktif_hece = ""
 
+    # Pesten tize 1, 2, 3... indekslemesi için önce tüm koma değerlerini topla
+    ham_notalar = []
     for note in root.iter("note"):
         if note.find("rest") is not None:
             continue
@@ -169,42 +168,101 @@ def musicxml_hece_derecelerini_oku(xml_yolu: Path, makam_derece_haritasi: dict[s
         pitch = note.find("pitch")
         if pitch is None:
             continue
-        step = (pitch.findtext("step") or "").strip()
+        step = (pitch.findtext("step") or "C").strip()
         alter = (pitch.findtext("alter") or "0").strip()
-        anahtar = f"{step}:{alter}"
-        derece = makam_derece_haritasi.get(anahtar, makam_derece_haritasi.get(step, 1))
-        if aktif_hece:
-            sonuc.append((aktif_hece, derece))
+        koma = musicxml_alter_to_koma(step, alter)
+        ham_notalar.append((aktif_hece, step, alter, koma))
+
+    benzersiz_komalar = sorted({n[3] for n in ham_notalar})
+    derece_haritasi = {k: i + 1 for i, k in enumerate(benzersiz_komalar)}
+
+    for hece, step, alter, koma in ham_notalar:
+        sonuc.append(
+            {
+                "hece": hece,
+                "perde": step,
+                "alter": alter,
+                "koma": koma,
+                "derece": derece_haritasi[koma],
+            }
+        )
     return sonuc
 
 
-def tema_ozeti_uret(
-    kayit: TurküKaydi,
-    hizalanan_notalar: list[tuple[str, int]],
-    tema_kelimeleri: dict[str, set[str]],
-) -> dict[str, Any]:
-    """Arayüzde (açılır liste altında) gösterilecek tema bazlı ortalama ve yapı özetini üretir."""
-    rapor: dict[str, Any] = {"turku": kayit.baslik, "uyarilar": kayit.eksik_alan_uyarilari, "temalar": {}}
+# ---------------------------------------------------------------------------
+# 4. Örnek Veri Seti ve Streamlit Arayüzü
+# ---------------------------------------------------------------------------
 
-    for tema, kelimeler in tema_kelimeleri.items():
-        eslesen_dereceler = [
-            derece for hece, derece in hizalanan_notalar if any(k in hece.upper() for k in kelimeler)
-        ]
-        ort = round(sum(eslesen_dereceler) / len(eslesen_dereceler), 2) if eslesen_dereceler else None
-        yapilar = eslesen_yapilari_bul(eslesen_dereceler) if eslesen_dereceler else []
-        rapor["temalar"][tema] = {
-            "derece_ortalamasi": ort,
-            "eslesen_yapi_sayisi": len(yapilar),
-            "eslesen_yapilar": yapilar[:5],
-        }
-    return rapor
+ORNEK_TURKULER = {
+    1: """1. ADEM HAVVA'YI YARATTI
+ADEM HAVVA'YI YARATTI HAK TEALADAN NIDA ERDI
+HAVVA ANAYI GELİN ETTİLER CENETTE DÜĞÜN ETTİLER""",
+    48: """48. YÜCE DAĞ BAŞINDA KOYUN GÜDERKEN
+YÜCE DAĞ BAŞINDA KOYUN GÜDERKEN (leyli can)
+BÜLBÜL GÜL DALINDA SUAL EDERKEN
+PERVANE:
+DUR OLMAK: Uzakta kalmak, ayrılmak""",
+}
+
+TEMA_SOZLUGU = {
+    "Sevgi": {"SEVGİ", "YAR", "GÜL", "BÜLBÜL"},
+    "Ayrılık": {"AYRILIK", "DERD", "GAM", "YÜCE", "DAĞ"},
+    "Doğa / Mekân": {"DAĞ", "BAŞINDA", "GÜL", "BÜLBÜL"},
+}
+
+
+def main() -> None:
+    st.set_page_config(page_title="Amasya Türküleri Makam Analizi", layout="wide")
+    st.title("Amasya Türküleri — Metin-Müzik ve Makam Analiz Arayüzü")
+
+    turku_secenekleri = {f"{tid} - {metin.splitlines()[0]}": tid for tid, metin in ORNEK_TURKULER.items()}
+    secim = st.selectbox("İncelemek istediğiniz türküyü seçin:", list(turku_secenekleri.keys()))
+    turku_id = turku_secenekleri[secim]
+    kayit = ham_metni_ayristir(turku_id, ORNEK_TURKULER[turku_id])
+
+    if kayit.eksik_alan_uyarilari:
+        for u in kayit.eksik_alan_uyarilari:
+            st.warning(f"Veri Kalitesi Uyarısı: {u}")
+
+    st.subheader("MusicXML Yükleme / Örnek Test")
+    yuklenen = st.file_uploader("Kendi .musicxml / .xml dosyanızı yükleyin (boş bırakırsanız örnek test çalışır):", type=["musicxml", "xml"])
+
+    if yuklenen is not None:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".xml") as tmp:
+            tmp.write(yuklenen.read())
+            xml_yolu = Path(tmp.name)
+    else:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".xml", mode="w", encoding="utf-8") as tmp:
+            tmp.write(ORNEK_MUSICXML)
+            xml_yolu = Path(tmp.name)
+
+    hizalanan = musicxml_oku(xml_yolu)
+    df = pd.DataFrame(hizalanan)
+
+    with st.expander("Hizalanan Notalar ve Dizi Dereceleri (Pesten Tize 1, 2, 3...)"):
+        st.dataframe(df, use_container_width=True)
+
+    st.subheader("Temalara Göre Ortalama Derece ve Dörtlü/Beşli Eşleşmeleri")
+    for tema, kelimeler in TEMA_SOZLUGU.items():
+        with st.container(border=True):
+            st.markdown(f"### {tema}")
+            eslesen = [n for n in hizalanan if any(k in n["hece"].upper() for k in kelimeler)]
+            if not eslesen:
+                st.info("Bu örnek MusicXML içinde bu temaya uyan hece bulunamadı.")
+                continue
+
+            ort_derece = round(sum(n["derece"] for n in eslesen) / len(eslesen), 2)
+            col1, col2 = st.columns([1, 2])
+            with col1:
+                st.metric("Ortalama Dizi Derecesi", ort_derece)
+                st.write("**Eşleşen heceler:**", ", ".join(n["hece"] for n in eslesen))
+            with col2:
+                st.bar_chart(pd.DataFrame({"Derece": [n["derece"] for n in eslesen]}, index=[n["hece"] for n in eslesen]))
+
+            yapilar = eslesen_yapilari_bul([n["koma"] for n in eslesen])
+            if yapilar:
+                st.dataframe(pd.DataFrame(yapilar), use_container_width=True)
 
 
 if __name__ == "__main__":
-    ornek_48 = """48.YÜCE DAĞ BAŞINDA KOYUN GÜDERKEN
-YÜCE DAĞ BAŞINDA KOYUN GÜDERKEN
-PERVANE:
-DUR OLMAK: Uzakta kalmak"""
-    rec = ham_metni_ayristir(48, ornek_48)
-    print("Uyarilar:", rec.eksik_alan_uyarilari)
-    print("Cargah 5li (eksen 9):", yapiyi_aktar("cargah_5li", eksen_koma=9))
+    main()

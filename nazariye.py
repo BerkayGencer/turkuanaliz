@@ -29,8 +29,7 @@ _BATI = ["La", "La♯", "Si", "Do", "Do♯", "Re", "Re♯",
 
 MAKAMLAR: dict[str, dict] = {
     "Rast": {"dizi": ["Rast", "Dügâh", "Buselik", "Çargâh", "Neva",
-                      "Hüseyni", "Acem", "Gerdaniye"],
-             "dogrulandi": True},
+                      "Hüseyni", "Acem", "Gerdaniye"], "dogrulandi": True},
     "Çargâh": {"dizi": ["Çargâh", "Neva", "Hüseyni", "Acem", "Gerdaniye",
                         "Muhayyer", "Tiz Buselik", "Tiz Çargâh"],
                "dogrulandi": True},
@@ -42,8 +41,7 @@ MAKAMLAR: dict[str, dict] = {
               "dogrulandi": True},
     "Hüseyni": {"dizi": ["Hüseyni", "Acem", "Gerdaniye", "Muhayyer",
                          "Tiz Buselik", "Tiz Çargâh", "Tiz Neva",
-                         "Tiz Hüseyni"],
-                "dogrulandi": True},
+                         "Tiz Hüseyni"], "dogrulandi": True},
     "Karcığar": {"dizi": ["Dügâh", "Segâh", "Çargâh", "Neva",
                           "Hisar", "Eviç", "Gerdaniye", "Muhayyer"],
                  "dogrulandi": True},
@@ -54,8 +52,8 @@ MAKAMLAR: dict[str, dict] = {
                        "Hüseyni", "Acem", "Gerdaniye", "Muhayyer"],
               "dogrulandi": False},
     "Mahur": {"dizi": ["Gerdaniye", "Muhayyer", "Tiz Buselik", "Tiz Çargâh",
-                       "Tiz Neva", "Tiz Hüseyni", "Tiz Acem", "Tiz Gerdaniye"],
-              "dogrulandi": True},
+                       "Tiz Neva", "Tiz Hüseyni", "Tiz Acem",
+                       "Tiz Gerdaniye"], "dogrulandi": True},
     "Gülizar": {"dizi": ["Dügâh", "Segâh", "Dik Kürdi", "Neva", "Hüseyni",
                          "Acem", "Eviç", "Gerdaniye", "Muhayyer"],
                 "dogrulandi": False},
@@ -239,12 +237,11 @@ if __name__ == "__main__":
     for ad, v in MAKAMLAR.items():
         d = v["dizi"]
         ar = [koma(b) - koma(a) for a, b in zip(d, d[1:])]
-        toplam = koma(d[-1]) - koma(d[0])
-        print(f"{ad:<15} {'-'.join(map(str, ar)):<26} toplam {toplam}"
+        print(f"{ad:<15} {'-'.join(map(str, ar)):<26} "
+              f"toplam {koma(d[-1]) - koma(d[0])}"
               f"{'' if v['dogrulandi'] else '  [doğrulanmadı]'}")
     print("\n=== ÇEŞNİLER ===")
     for c in CESNILER:
-        beklenen = 22 if c["tip"] == "dörtlü" else 31
-        print(f"{c['ad']:<20}{'-'.join(map(str, c['aralik'])):<14}"
-              f"toplam {sum(c['aralik'])} (beklenen {beklenen})")
+        print(f"{c['ad']:<20}{'-'.join(map(str, c['aralik'])):<14} "
+              f"toplam {sum(c['aralik'])}")
     print("\nDoğrulanmamış:", ", ".join(dogrulanmamis_makamlar()))

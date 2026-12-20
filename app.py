@@ -40,7 +40,7 @@ class TurkuKaydi:
 
 def tr_normalize(metin: str) -> str:
     """Türkçe karakter ve aksan farklarını normalize eder."""
-    metin = metin.replace("İ", "i").replace("I", "ı").casefold()
+    metin = metin.replace("İ", "i").replace("I", "ı").replace("İ", "i").casefold()
     metin = unicodedata.normalize("NFKD", metin)
     metin = "".join(ch for ch in metin if not unicodedata.combining(ch))
     metin = re.sub(r"[^a-z0-9\s-]", " ", metin)
@@ -139,7 +139,7 @@ def eslesen_yapilari_bul(dereceler_koma: list[int], min_ortak: int = 1) -> list[
 
 
 # ---------------------------------------------------------------------------
-# 3. MusicXML Okuma, Uzatma Mirası ve Kelime Tespiti
+# 3. MusicXML Okuma, Kayan Pencere Birleştirme ve Kelime Tespiti
 # ---------------------------------------------------------------------------
 
 ORNEK_MUSICXML = """<?xml version="1.0" encoding="UTF-8"?>
@@ -161,12 +161,12 @@ ORNEK_MUSICXML = """<?xml version="1.0" encoding="UTF-8"?>
 
 def _lyric_metni_topla(lyric_el: ET.Element) -> str:
     parcalar: list[str] = []
-    for child in lyric_el:
+    for child in lyric_el.iter():
         tag = child.tag.split("}")[-1]
         if tag == "text" and child.text:
             parcalar.append(child.text.strip())
-        elif tag == "elision":
-            parcalar.append(child.text.strip() if child.text else "")
+        elif tag == "elision" and child.text:
+            parcalar.append(child.text.strip())
     return "".join(parcalar).strip()
 
 
@@ -181,15 +181,18 @@ def musicxml_oku(xml_yolu: Path, uzatma_mirasi: bool = True) -> list[dict[str, A
         if note.find("rest") is not None:
             continue
 
-        lyric_el = note.find("./lyric")
+        lyrics = note.findall("./lyric")
         hece_bu_notada = ""
         syl_bu_notada = "single"
         extend_var = False
 
-        if lyric_el is not None:
-            hece_bu_notada = _lyric_metni_topla(lyric_el)
+        for lyric_el in lyrics:
+            metin = _lyric_metni_topla(lyric_el)
+            if metin:
+                hece_bu_notada = f"{hece_bu_notada} {metin}".strip() if hece_bu_notada else metin
             syl_el = lyric_el.find("syllabic")
-            extend_var = lyric_el.find("extend") is not None
+            if lyric_el.find("extend") is not None:
+                extend_var = True
             if syl_el is not None and syl_el.text:
                 syl_bu_notada = syl_el.text.strip().lower()
 
@@ -224,6 +227,7 @@ def musicxml_oku(xml_yolu: Path, uzatma_mirasi: bool = True) -> list[dict[str, A
             }
         )
 
+    # Ardışık heceleri birleştir + kayan pencere (1-4 hece) kelime adayları üret
     kelime_buffer: list[str] = []
     kelime_indeksleri: list[tuple[int, int]] = []
     kelimeler: list[str] = []
@@ -275,11 +279,22 @@ def musicxml_oku(xml_yolu: Path, uzatma_mirasi: bool = True) -> list[dict[str, A
             aktif_kelime_miras = kelime
         elif uzatma_mirasi and aktif_kelime_miras:
             kelime = f"{aktif_kelime_miras} (uzatma)"
+
+        pencere_heceler = [
+            ham_notalar[j]["hece"].rstrip("-")
+            for j in range(max(0, i - 2), min(len(ham_notalar), i + 4))
+            if ham_notalar[j]["hece"]
+        ]
+        pencere_birlesik = tr_normalize("".join(pencere_heceler))
+        kelime_temiz = kelime.replace("(uzatma)", "").strip()
+        kelime_norm = tr_normalize(kelime_temiz)
+
         sonuc.append(
             {
                 "hece": n["hece"],
                 "kelime": kelime,
-                "kelime_norm": tr_normalize(kelime.replace("(uzatma)", "")),
+                "kelime_norm": kelime_norm,
+                "pencere_norm": f"{kelime_norm} {pencere_birlesik}".strip(),
                 "perde": n["perde"],
                 "alter": n["alter"],
                 "koma": n["koma"],
@@ -289,15 +304,15 @@ def musicxml_oku(xml_yolu: Path, uzatma_mirasi: bool = True) -> list[dict[str, A
     return sonuc
 
 
-def kelime_temaya_uyuyor_mu(kelime_norm: str, kok_norm: set[str]) -> bool:
-    """Tek harfli/kısa hecelerin yanlış eşleşmesini önleyen güvenli kök kontrolü."""
-    if not kelime_norm or len(kelime_norm) < 3:
+def kelime_temaya_uyuyor_mu(kayit_nota: dict[str, Any], kok_norm: set[str]) -> bool:
+    """Tek harfli/kısa hecelerin gürültüsünü sınırlarken kayan pencere ile kök yakalar."""
+    metin = kayit_nota.get("pencere_norm") or kayit_nota.get("kelime_norm") or ""
+    if len(metin) < 3:
         return False
-    tokens = [t for t in kelime_norm.split() if len(t) >= 3]
     for kok in kok_norm:
         if len(kok) < 3:
             continue
-        if any(tok.startswith(kok) or kok == tok for tok in tokens):
+        if kok in metin:
             return True
     return False
 
@@ -318,11 +333,11 @@ DUR OLMAK: Uzakta kalmak, ayrılmak""",
 }
 
 TEMA_SOZLUGU: dict[str, set[str]] = {
-    "Sevgi": {"sevgi", "sevd", "yar", "gul", "bulbul", "canan", "gonul", "ask"},
+    "Sevgi": {"sevgi", "sevd", "yar", "gul", "bulbul", "canan", "gonul", "ask", "anay"},
     "Ayrılık": {"ayril", "derd", "gam", "hasret", "gurbet", "uzak", "figan"},
-    "Doğa / Mekân": {"dag", "pinar", "bahce", "ova", "yayla", "selvi", "cennet"},
-    "Tasavvuf / Nefes": {"adem", "havva", "hak", "nida", "pir", "eren", "teala", "melek"},
-    "Tören / Düğün": {"gelin", "dugun", "kina", "nikah", "toy", "halay", "surme"},
+    "Doğa / Mekân": {"dag", "pinar", "bahce", "ova", "yayla", "selvi", "cennet", "dunya"},
+    "Tasavvuf / Nefes": {"adem", "havva", "hak", "nida", "pir", "eren", "teala", "melek", "yakut", "inci"},
+    "Tören / Düğün": {"gelin", "dugun", "kina", "nikah", "toy", "halay", "surme", "nikab"},
 }
 
 
@@ -361,6 +376,15 @@ def main() -> None:
     hizalanan = musicxml_oku(xml_yolu, uzatma_mirasi=uzatma_mirasi)
     df = pd.DataFrame(hizalanan)
 
+    heceli_sayisi = sum(1 for n in hizalanan if n["hece"])
+    benzersiz_kelimeler = list(
+        dict.fromkeys(n["kelime"].replace(" (uzatma)", "") for n in hizalanan if n["kelime"])
+    )
+    st.caption(
+        f"Toplam nota: {len(hizalanan)} | Lyric içeren nota: {heceli_sayisi} | "
+        f"Örnek kelimeler: {', '.join(benzersiz_kelimeler[:25])}"
+    )
+
     with st.expander("Hizalanan Notalar, Birleşik Kelimeler ve Dizi Dereceleri (Pesten Tize 1, 2, 3...)"):
         st.dataframe(df[["hece", "kelime", "perde", "alter", "koma", "derece"]], use_container_width=True)
 
@@ -369,7 +393,7 @@ def main() -> None:
         with st.container(border=True):
             st.markdown(f"### {tema}")
             kok_norm = {tr_normalize(k) for k in kokler}
-            eslesen = [n for n in hizalanan if kelime_temaya_uyuyor_mu(n["kelime_norm"], kok_norm)]
+            eslesen = [n for n in hizalanan if kelime_temaya_uyuyor_mu(n, kok_norm)]
             if not eslesen:
                 st.info("Seçili MusicXML dosyasında bu temaya uyan tam/kök kelime bulunamadı.")
                 continue

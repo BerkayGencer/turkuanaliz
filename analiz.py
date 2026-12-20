@@ -1,18 +1,10 @@
 # -*- coding: utf-8 -*-
 """analiz.py — söz–nota hizalaması, dizi dereceleri, çeşni eşleştirmesi.
 
-Hizalama iki yol:
-  "lyric" : <lyric><syllabic> etiketleri. Heceler kelimeye birleşir; tie ile
-            bağlı veya sözsüz notalar önceki hecenin kelimesine yazılır.
-  "sezgi" : Etiket yoksa. Söz verilmişse notalar kelimelere hece sayısına göre
-            oransal dağıtılır; verilmemişse uzun nota ve ölçü sınırlarından
-            gruplara bölünür.
-
-Dizi derecesi pesten tize 1'den numaralandırılır; her nota karar perdesine göre
-koma konumuna çevrilip dizinin oktav katmanlarındaki en yakın dereceye oturtulur,
-fark "sapma" sütununda kalır.
-
-app.py'nin beklediği: nota_tablosu(), cesni_esles()
+"lyric": <lyric><syllabic> etiketleri; tie ile bağlı ve sözsüz notalar önceki
+         hecenin kelimesine yazılır.
+"sezgi": etiket yoksa; söz verilmişse notalar kelimelere hece sayısına göre
+         oransal dağıtılır, verilmemişse uzun nota sınırlarından gruplanır.
 """
 
 from __future__ import annotations
@@ -53,7 +45,6 @@ def _oransal_pay(adet: int, agirliklar: list[int]) -> list[int]:
 
 
 def derece_tablosu(dizi: list[str]) -> list[tuple[float, str, int]]:
-    """(karara göre koma, perde, derece) — 4 oktav katmanı."""
     karar = nazariye.koma(dizi[0])
     temel = [nazariye.koma(p) - karar for p in dizi]
     tablo = []
@@ -148,11 +139,6 @@ def _sezgi_gruplar(df: pd.DataFrame,
 
 def nota_tablosu(nota, dizi: list[str], yontem: str = "lyric",
                  sozler: str = "") -> pd.DataFrame:
-    """Kelime → nota tablosu.
-
-    Sütunlar: kelime, perde, derece, koma, gozlem_koma, sapma, sure, olcu,
-    hizalama.
-    """
     df = nota["notes"] if isinstance(nota, dict) else nota
     if df is None or len(df) == 0:
         return pd.DataFrame()
@@ -173,17 +159,13 @@ def nota_tablosu(nota, dizi: list[str], yontem: str = "lyric",
         for i in idx:
             gozlem = float(df.at[i, "koma"]) - karar_koma
             es = _esle(gozlem, tablo)
-            satirlar.append({
-                "kelime": kelime,
-                "perde": es["perde"],
-                "derece": es["derece"],
-                "koma": round(es["koma"], 2),
-                "gozlem_koma": round(gozlem, 2),
-                "sapma": es["sapma"],
-                "sure": float(df.at[i, "sure"]),
-                "olcu": df.at[i, "olcu"],
-                "hizalama": kullanilan,
-            })
+            satirlar.append({"kelime": kelime, "perde": es["perde"],
+                             "derece": es["derece"], "koma": round(es["koma"], 2),
+                             "gozlem_koma": round(gozlem, 2),
+                             "sapma": es["sapma"],
+                             "sure": float(df.at[i, "sure"]),
+                             "olcu": df.at[i, "olcu"],
+                             "hizalama": kullanilan})
     return pd.DataFrame(satirlar)
 
 
@@ -211,16 +193,6 @@ def hizalama_raporu(kelime_df: pd.DataFrame) -> pd.DataFrame:
         nota=("perde", "size"),
         farkli_kelime=("kelime", "nunique"),
         ort_sapma=("sapma_abs", "mean"),
-        en_buyuk_sapma=("sapma_abs", "max"),
-    ).reset_index()
+        en_buyuk_sapma=("sapma_abs", "max")).reset_index()
     g["ort_sapma"] = g["ort_sapma"].round(2)
     return g
-
-
-if __name__ == "__main__":
-    for makam in ["Uşşak", "Hüseyni", "Hicaz", "Karcığar", "Çargâh", "Rast"]:
-        d = nazariye.dizi(makam)
-        print(f"\n{makam}: " + " ".join(f"{i}.{p}" for i, p in enumerate(d, 1)))
-        for s in cesni_esles(d, en_iyi=3):
-            print(f"   {s['ad']:<20} kök={s['kok']:<12} "
-                  f"skor={s['skor']:.2f} kapsam={s['kapsam']:.2f}")

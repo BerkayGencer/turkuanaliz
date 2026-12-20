@@ -1,0 +1,31 @@
+{
+  "turkuler": [
+    {
+      "id": 1,
+      "adi": "Adem Havva'yı Yarattı",
+      "makam": "Hüseyni",
+      "karar": "Dügâh",
+      "dizi": [],
+      "sozler": "ADEM HAVVA'YI YARATTI ADEM HAVVA'YA EL UZATTI HAK TEALADAN NIDA ERDI\nHAVVA ANAYI GELİN ETTİLER CENETTE DÜĞÜN ETTİLER\nÜÇ MELEK ORTAYA ÇIKARTTILAR YAKUT MÜCEVHER TAKTILAR YÜZÜNÜN NİKABINI AÇTILAR\nELİNE GINA YAKTILAR GÖZÜNE SÜRME ÇEKTİLER YANAĞINA KEKÜLLER KESTİLER\nİNCİ TAKDILAR BOYNUNA VERDILER ADEM ATANIN KOYNUNA DÜNYA GELMEDİ AYNINA",
+      "musicxml": "nota/01.musicxml"
+    },
+    {
+      "id": 3,
+      "adi": "Amasya'nın Dağları",
+      "makam": "Uşşak",
+      "karar": "Dügâh",
+      "dizi": [],
+      "sozler": "AMASYA'NIN DAĞLARI ÜZÜMLÜDÜR BAĞLARI PEK HOŞUMA GİDİYOR SAÇLARİNİN BAĞLARI\nHAYDİ HAYDİ CİMDALLI KIZLAR GİYER BİNDALLI GÖNÜL GÜZELE BAĞLI ŞİMDİ KIZLAR İLVANLI\nKÖŞE BAŞI MEYHANE ASMADANDIR KAPUSU BEN GÖZÜME ALDIRDIM ON BEŞ SENE MAPUSU",
+      "musicxml": ""
+    },
+    {
+      "id": 26,
+      "adi": "Gelmiş İken Bu Elleri Gezerim",
+      "makam": "Nikriz",
+      "karar": "Dügâh",
+      "dizi": [],
+      "sozler": "(ah) GELMİŞ İKEN BU ELLERİ GEZERİM ÖLÜM İLE AYRILIĞIN ELİNDEN (efendim ey ey) DERTLİ YOK Kİ ŞU DERDİMİ YAZAYIM ÖLÜMÜNEN AYRILIĞIN ELİNDEN (efendim ey ey)\n(ah) ÖLÜM YOLU ÜSTÜMÜZE UĞRATTI CİĞERİMİ DOĞUZ DOĞUZ DOĞRATTI (efendim ey ey) AYRILIK DA YAŞIN YAŞIN AĞLATTI ÖLÜMÜNEN AYRILIĞIN ELİNDEN (efendim ey ey)",
+      "musicxml": ""
+    }
+  ]
+}

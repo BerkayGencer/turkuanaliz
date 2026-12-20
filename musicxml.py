@@ -66,7 +66,7 @@ def _xml_baytlari(kaynak) -> bytes:
     return ham
 
 
-def _mxl_kok_dosya(z: zipfile.ZipFile) -> str | None:
+def _mxl_kok_dosya(z: zipfile.ZipFile):
     try:
         kok = ET.fromstring(z.read("META-INF/container.xml"))
     except KeyError:
@@ -77,7 +77,7 @@ def _mxl_kok_dosya(z: zipfile.ZipFile) -> str | None:
     return None
 
 
-def _nota_satiri(nota, referans_midi: int) -> dict | None:
+def _nota_satiri(nota, referans_midi: int):
     if _cocuk(nota, "rest") is not None:
         return None
     perde = _cocuk(nota, "pitch")
@@ -118,7 +118,7 @@ def _nota_satiri(nota, referans_midi: int) -> dict | None:
             "ses": _metin(nota, "voice", "1")}
 
 
-def _part_notalari(part, referans_midi: int, uyarilar: list[str]) -> list[dict]:
+def _part_notalari(part, referans_midi: int, uyarilar: list) -> list:
     satirlar, sesler = [], set()
     for olcu in _cocuklar(part, "measure"):
         olcu_no = olcu.get("number", "")
@@ -132,11 +132,12 @@ def _part_notalari(part, referans_midi: int, uyarilar: list[str]) -> list[dict]:
     if len(sesler) > 1:
         uyarilar.append(
             f"'{part.get('id', '?')}' partında {len(sesler)} ses var; notalar "
-            "dosya sırasına göre okundu, çok sesli ölçülerde hizalama yaklaşıktır.")
+            "dosya sırasına göre okundu, çok sesli ölçülerde hizalama "
+            "yaklaşıktır.")
     return satirlar
 
 
-def parse(kaynak, part_sec: str | None = None, referans_midi: int = 69) -> dict:
+def parse(kaynak, part_sec=None, referans_midi: int = 69) -> dict:
     kok = ET.fromstring(_xml_baytlari(kaynak))
 
     baslik = ""

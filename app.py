@@ -117,7 +117,7 @@ def musicxml_alter_to_koma(step: str, alter_str: str) -> int:
     return taban + round(alter_val * 4.5)
 
 
-def eslesen_yapilari_bul(dereceler_koma: list[int], min_ortak: int = 2) -> list[dict[str, Any]]:
+def eslesen_yapilari_bul(dereceler_koma: list[int], min_ortak: int = 1) -> list[dict[str, Any]]:
     hedef = set(dereceler_koma)
     aday_eksenler = sorted(hedef)
     eslesmeler: list[dict[str, Any]] = []
@@ -134,7 +134,8 @@ def eslesen_yapilari_bul(dereceler_koma: list[int], min_ortak: int = 2) -> list[
                         "Örtüşme": f"{len(ortak)}/{len(aktarilmis)}",
                     }
                 )
-    return eslesmeler
+    eslesmeler.sort(key=lambda x: int(x["Örtüşme"].split("/")[0]), reverse=True)
+    return eslesmeler[:15]
 
 
 # ---------------------------------------------------------------------------
@@ -195,7 +196,12 @@ def musicxml_oku(xml_yolu: Path, uzatma_mirasi: bool = True) -> list[dict[str, A
         if hece_bu_notada:
             aktif_hece = hece_bu_notada
             aktif_syllabic = syl_bu_notada
-        elif uzatma_mirasi and (extend_var or note.find("./tie[@type='stop']") is not None or note.find("./notations/tied[@type='stop']") is not None):
+        elif uzatma_mirasi and (
+            extend_var
+            or note.find("./tie[@type='stop']") is not None
+            or note.find("./notations/tied[@type='stop']") is not None
+            or aktif_hece
+        ):
             hece_bu_notada = aktif_hece
             syl_bu_notada = aktif_syllabic
         else:
@@ -315,8 +321,8 @@ TEMA_SOZLUGU: dict[str, set[str]] = {
     "Sevgi": {"sevgi", "sevd", "yar", "gul", "bulbul", "canan", "gonul", "ask"},
     "Ayrılık": {"ayril", "derd", "gam", "hasret", "gurbet", "uzak", "figan"},
     "Doğa / Mekân": {"dag", "pinar", "bahce", "ova", "yayla", "selvi", "cennet"},
-    "Tasavvuf / Nefes": {"adem", "havva", "hak", "nida", "pir", "eren", "teala"},
-    "Tören / Düğün": {"gelin", "dugun", "kina", "nikah", "toy", "halay"},
+    "Tasavvuf / Nefes": {"adem", "havva", "hak", "nida", "pir", "eren", "teala", "melek"},
+    "Tören / Düğün": {"gelin", "dugun", "kina", "nikah", "toy", "halay", "surme"},
 }
 
 
@@ -341,7 +347,7 @@ def main() -> None:
         )
     with col_u2:
         uzatma_mirasi = st.checkbox("Boş notalara uzatma mirası ver", value=True)
-        min_ortak = st.number_input("Min. ortak dörtlü/beşli perde", min_value=2, max_value=5, value=2)
+        min_ortak = st.number_input("Min. ortak dörtlü/beşli perde", min_value=1, max_value=5, value=1)
 
     if yuklenen is not None:
         with tempfile.NamedTemporaryFile(delete=False, suffix=".xml") as tmp:

@@ -1,19 +1,10 @@
 # -*- coding: utf-8 -*-
 """nazariye.py — perde ızgarası, makam dizileri, çeşni kütüphanesi.
 
-Üç blok:
-  1. PERDELER : Arel–Ezgi–Uzdilek ızgarası, Dügâh = 0 koma, oktav = 53 koma.
-  2. MAKAMLAR : korpustaki 13 makamın pesten tize dizisi.
-  3. CESNILER : dörtlü/beşli kütüphanesi; her çeşni ızgaradaki perdelerle
-                tanımlı, aralıkları modül açılırken hesaplanır.
-
-DOGRULANDI = False iken arayüz uyarı basar: koma değerleri gelenekteki
-yerleşik karşılıklardır, tez kaynağınla satır satır karşılaştırılmalıdır.
-`python nazariye.py` tüm tabloyu aralıklarıyla basar.
-
-app.py'nin beklediği adlar: MAKAMLAR, CESNILER, DOGRULANDI, OKTAV, dizi(),
-perde_adlari(), perde_tablosu(), koma(), koma_farki(), cesni_uygula(),
-cesni_esles().
+Dügâh = 0 koma, oktav = 53 koma. Her çeşni ızgaradaki perdelerle tanımlı,
+aralıkları modül açılırken hesaplanır. DOGRULANDI = False iken arayüz uyarı
+basar: koma değerleri gelenekteki yerleşik karşılıklardır, kaynakla
+karşılaştırılmalıdır.
 """
 
 from __future__ import annotations
@@ -21,36 +12,14 @@ from __future__ import annotations
 DOGRULANDI = False
 OKTAV = 53
 
-# ------------------------------------------------------------ 1. perde ızgarası
-# (perde adı, Dügâh'a göre koma) — değerler artan sırada olmalı.
 PERDELER: list[tuple[str, int]] = [
-    ("Yegâh", -31),
-    ("Hüseyni Aşiran", -22),
-    ("Aşiran", -18),
-    ("Irak", -13),
-    ("Rast", -9),
-    ("Zirgüle", -4),
-    ("Dügâh", 0),
-    ("Kürdi", 4),
-    ("Segâh", 5),
-    ("Buselik", 8),
-    ("Çargâh", 13),
-    ("Dik Kürdi", 17),
-    ("Neva", 22),
-    ("Hisar", 27),
-    ("Hüseyni", 31),
-    ("Acem", 35),
-    ("Eviç", 39),
-    ("Gerdaniye", 44),
-    ("Şehnaz", 48),
-    ("Muhayyer", 53),
-    ("Tiz Segâh", 58),
-    ("Tiz Buselik", 61),
-    ("Tiz Çargâh", 66),
-    ("Tiz Neva", 75),
-    ("Tiz Hüseyni", 84),
-    ("Tiz Acem", 88),
-    ("Tiz Gerdaniye", 97),
+    ("Yegâh", -31), ("Hüseyni Aşiran", -22), ("Aşiran", -18), ("Irak", -13),
+    ("Rast", -9), ("Zirgüle", -4), ("Dügâh", 0), ("Kürdi", 4), ("Segâh", 5),
+    ("Buselik", 8), ("Çargâh", 13), ("Dik Kürdi", 17), ("Neva", 22),
+    ("Hisar", 27), ("Hüseyni", 31), ("Acem", 35), ("Eviç", 39),
+    ("Gerdaniye", 44), ("Şehnaz", 48), ("Muhayyer", 53), ("Tiz Segâh", 58),
+    ("Tiz Buselik", 61), ("Tiz Çargâh", 66), ("Tiz Neva", 75),
+    ("Tiz Hüseyni", 84), ("Tiz Acem", 88), ("Tiz Gerdaniye", 97),
 ]
 
 PERDE_KOMA: dict[str, int] = {ad: k for ad, k in PERDELER}
@@ -58,117 +27,74 @@ _KOMA_AD: dict[int, str] = {k: ad for ad, k in PERDELER}
 _BATI = ["La", "La♯", "Si", "Do", "Do♯", "Re", "Re♯",
          "Mi", "Fa", "Fa♯", "Sol", "Sol♯"]
 
-# ------------------------------------------------------------ 2. makam dizileri
 MAKAMLAR: dict[str, dict] = {
-    "Rast": {
-        "dizi": ["Rast", "Dügâh", "Buselik", "Çargâh", "Neva",
-                 "Hüseyni", "Acem", "Gerdaniye"],
-        "dogrulandi": True,
-        "not": "Üst bölgede Eviç kullanımı seyre göre değişir.",
-    },
-    "Çargâh": {
-        "dizi": ["Çargâh", "Neva", "Hüseyni", "Acem", "Gerdaniye",
-                 "Muhayyer", "Tiz Buselik", "Tiz Çargâh"],
-        "dogrulandi": True,
-        "not": "Muhayyer üstünde Buselik kullanımı icraya göre değişir.",
-    },
-    "Uşşak": {
-        "dizi": ["Dügâh", "Segâh", "Çargâh", "Neva",
-                 "Hüseyni", "Acem", "Gerdaniye", "Muhayyer"],
-        "dogrulandi": True,
-        "not": "İkinci derece Segâh (5 koma).",
-    },
-    "Hicaz": {
-        "dizi": ["Dügâh", "Segâh", "Dik Kürdi", "Neva",
-                 "Hüseyni", "Acem", "Gerdaniye", "Muhayyer"],
-        "dogrulandi": True,
-        "not": "Segâh–Dik Kürdi aralığı artık ikili (12 koma).",
-    },
-    "Hüseyni": {
-        "dizi": ["Hüseyni", "Acem", "Gerdaniye", "Muhayyer",
-                 "Tiz Buselik", "Tiz Çargâh", "Tiz Neva", "Tiz Hüseyni"],
-        "dogrulandi": True,
-        "not": "Korpusta en sık makam; Hüseyni dörtlüsü 4-9-9.",
-    },
-    "Karcığar": {
-        "dizi": ["Dügâh", "Segâh", "Çargâh", "Neva",
-                 "Hisar", "Eviç", "Gerdaniye", "Muhayyer"],
-        "dogrulandi": True,
-        "not": "Alt bölgede Uşşak, üst bölgede Hicaz.",
-    },
-    "Nikriz": {
-        "dizi": ["Rast", "Zirgüle", "Buselik", "Çargâh",
-                 "Neva", "Hüseyni", "Acem", "Gerdaniye"],
-        "dogrulandi": True,
-        "not": "Hicaz örüntüsü Rast perdesinde.",
-    },
-    "Kürdi": {
-        "dizi": ["Dügâh", "Kürdi", "Çargâh", "Neva",
-                 "Hüseyni", "Acem", "Gerdaniye", "Muhayyer"],
-        "dogrulandi": False,
-        "not": "İkinci derece Kürdi (4 koma). Kayıtta 'Si alterasyonlu' geçen "
-               "türküde Segâh (5 koma) alternatifi denenmeli.",
-    },
-    "Mahur": {
-        "dizi": ["Gerdaniye", "Muhayyer", "Tiz Buselik", "Tiz Çargâh",
-                 "Tiz Neva", "Tiz Hüseyni", "Tiz Acem", "Tiz Gerdaniye"],
-        "dogrulandi": True,
-        "not": "Rast örüntüsünün Gerdaniye perdesindeki şeddi.",
-    },
-    "Gülizar": {
-        "dizi": ["Dügâh", "Segâh", "Dik Kürdi", "Neva", "Hüseyni",
-                 "Acem", "Eviç", "Gerdaniye", "Muhayyer"],
-        "dogrulandi": False,
-        "not": "Başlangıç dizisi; kaynaktaki tarifle düzeltilmeli.",
-    },
-    "Muhalif": {
-        "dizi": ["Dügâh", "Segâh", "Çargâh", "Neva",
-                 "Hüseyni", "Acem", "Gerdaniye", "Muhayyer"],
-        "dogrulandi": False,
-        "not": "Korpusta tek türküde geçiyor; kaynaktan doğrulanmalı.",
-    },
-    "Bayati Şiraz": {
-        "dizi": ["Dügâh", "Segâh", "Çargâh", "Neva",
-                 "Hüseyni", "Acem", "Şehnaz", "Muhayyer"],
-        "dogrulandi": False,
-        "not": "Üst bölgede Şehnaz perdesi.",
-    },
-    "Basit Suzinak": {
-        "dizi": ["Rast", "Zirgüle", "Buselik", "Çargâh",
-                 "Neva", "Hüseyni", "Eviç", "Gerdaniye"],
-        "dogrulandi": False,
-        "not": "Başlangıç dizisi; kaynaktan doğrulanmalı.",
-    },
+    "Rast": {"dizi": ["Rast", "Dügâh", "Buselik", "Çargâh", "Neva",
+                      "Hüseyni", "Acem", "Gerdaniye"],
+             "dogrulandi": True},
+    "Çargâh": {"dizi": ["Çargâh", "Neva", "Hüseyni", "Acem", "Gerdaniye",
+                        "Muhayyer", "Tiz Buselik", "Tiz Çargâh"],
+               "dogrulandi": True},
+    "Uşşak": {"dizi": ["Dügâh", "Segâh", "Çargâh", "Neva",
+                       "Hüseyni", "Acem", "Gerdaniye", "Muhayyer"],
+              "dogrulandi": True},
+    "Hicaz": {"dizi": ["Dügâh", "Segâh", "Dik Kürdi", "Neva",
+                       "Hüseyni", "Acem", "Gerdaniye", "Muhayyer"],
+              "dogrulandi": True},
+    "Hüseyni": {"dizi": ["Hüseyni", "Acem", "Gerdaniye", "Muhayyer",
+                         "Tiz Buselik", "Tiz Çargâh", "Tiz Neva",
+                         "Tiz Hüseyni"],
+                "dogrulandi": True},
+    "Karcığar": {"dizi": ["Dügâh", "Segâh", "Çargâh", "Neva",
+                          "Hisar", "Eviç", "Gerdaniye", "Muhayyer"],
+                 "dogrulandi": True},
+    "Nikriz": {"dizi": ["Rast", "Zirgüle", "Buselik", "Çargâh",
+                        "Neva", "Hüseyni", "Acem", "Gerdaniye"],
+               "dogrulandi": True},
+    "Kürdi": {"dizi": ["Dügâh", "Kürdi", "Çargâh", "Neva",
+                       "Hüseyni", "Acem", "Gerdaniye", "Muhayyer"],
+              "dogrulandi": False},
+    "Mahur": {"dizi": ["Gerdaniye", "Muhayyer", "Tiz Buselik", "Tiz Çargâh",
+                       "Tiz Neva", "Tiz Hüseyni", "Tiz Acem", "Tiz Gerdaniye"],
+              "dogrulandi": True},
+    "Gülizar": {"dizi": ["Dügâh", "Segâh", "Dik Kürdi", "Neva", "Hüseyni",
+                         "Acem", "Eviç", "Gerdaniye", "Muhayyer"],
+                "dogrulandi": False},
+    "Muhalif": {"dizi": ["Dügâh", "Segâh", "Çargâh", "Neva",
+                         "Hüseyni", "Acem", "Gerdaniye", "Muhayyer"],
+                "dogrulandi": False},
+    "Bayati Şiraz": {"dizi": ["Dügâh", "Segâh", "Çargâh", "Neva",
+                              "Hüseyni", "Acem", "Şehnaz", "Muhayyer"],
+                     "dogrulandi": False},
+    "Basit Suzinak": {"dizi": ["Rast", "Zirgüle", "Buselik", "Çargâh",
+                               "Neva", "Hüseyni", "Eviç", "Gerdaniye"],
+                      "dogrulandi": False},
 }
 
-# ------------------------------------------------------- 3. çeşni kütüphanesi
-# Her çeşni ızgaradaki perdelerle tanımlı; aralıklar aşağıda hesaplanır.
 CESNILER: list[dict] = [
-    {"ad": "Çargâh dörtlüsü",  "tip": "dörtlü", "ornek_kok": "Çargâh",
+    {"ad": "Çargâh dörtlüsü", "tip": "dörtlü", "ornek_kok": "Çargâh",
      "perdeler": ["Çargâh", "Neva", "Hüseyni", "Acem"]},
-    {"ad": "Çargâh beşlisi",   "tip": "beşli",  "ornek_kok": "Çargâh",
+    {"ad": "Çargâh beşlisi", "tip": "beşli", "ornek_kok": "Çargâh",
      "perdeler": ["Çargâh", "Neva", "Hüseyni", "Acem", "Gerdaniye"]},
-    {"ad": "Rast dörtlüsü",    "tip": "dörtlü", "ornek_kok": "Rast",
+    {"ad": "Rast dörtlüsü", "tip": "dörtlü", "ornek_kok": "Rast",
      "perdeler": ["Rast", "Dügâh", "Buselik", "Çargâh"]},
-    {"ad": "Rast beşlisi",     "tip": "beşli",  "ornek_kok": "Rast",
+    {"ad": "Rast beşlisi", "tip": "beşli", "ornek_kok": "Rast",
      "perdeler": ["Rast", "Dügâh", "Buselik", "Çargâh", "Neva"]},
-    {"ad": "Uşşak dörtlüsü",   "tip": "dörtlü", "ornek_kok": "Dügâh",
+    {"ad": "Uşşak dörtlüsü", "tip": "dörtlü", "ornek_kok": "Dügâh",
      "perdeler": ["Dügâh", "Segâh", "Çargâh", "Neva"]},
-    {"ad": "Uşşak beşlisi",    "tip": "beşli",  "ornek_kok": "Dügâh",
+    {"ad": "Uşşak beşlisi", "tip": "beşli", "ornek_kok": "Dügâh",
      "perdeler": ["Dügâh", "Segâh", "Çargâh", "Neva", "Hüseyni"]},
-    {"ad": "Hicaz dörtlüsü",   "tip": "dörtlü", "ornek_kok": "Dügâh",
+    {"ad": "Hicaz dörtlüsü", "tip": "dörtlü", "ornek_kok": "Dügâh",
      "perdeler": ["Dügâh", "Segâh", "Dik Kürdi", "Neva"]},
-    {"ad": "Hicaz beşlisi",    "tip": "beşli",  "ornek_kok": "Dügâh",
+    {"ad": "Hicaz beşlisi", "tip": "beşli", "ornek_kok": "Dügâh",
      "perdeler": ["Dügâh", "Segâh", "Dik Kürdi", "Neva", "Hüseyni"]},
-    {"ad": "Nikriz beşlisi",   "tip": "beşli",  "ornek_kok": "Rast",
+    {"ad": "Nikriz beşlisi", "tip": "beşli", "ornek_kok": "Rast",
      "perdeler": ["Rast", "Zirgüle", "Buselik", "Çargâh", "Neva"]},
-    {"ad": "Kürdi dörtlüsü",   "tip": "dörtlü", "ornek_kok": "Dügâh",
+    {"ad": "Kürdi dörtlüsü", "tip": "dörtlü", "ornek_kok": "Dügâh",
      "perdeler": ["Dügâh", "Kürdi", "Çargâh", "Neva"]},
     {"ad": "Hüseyni dörtlüsü", "tip": "dörtlü", "ornek_kok": "Hüseyni",
      "perdeler": ["Hüseyni", "Acem", "Gerdaniye", "Muhayyer"]},
 ]
 
-# --------------------------------------------------------------- normalizasyon
 _TR = str.maketrans("çğıöşüâîû", "cgiosuaiu")
 _MAKAM_ESANLAM = {
     "rast": "Rast", "cargah": "Çargâh", "ussak": "Uşşak", "hicaz": "Hicaz",
@@ -188,7 +114,6 @@ def _sade(s: str) -> str:
     return " ".join(s.split())
 
 
-# ------------------------------------------------------------------- erişimci
 def perde_adlari() -> list[str]:
     return [ad for ad, _ in PERDELER]
 
@@ -224,22 +149,16 @@ def dogrulanmamis_makamlar() -> list[str]:
 
 
 def perde_tablosu() -> list[dict]:
-    """Arayüz için perde tablosu; Batı karşılığı eşit tampereman varsayımıyla."""
     rows = []
     for ad, k in PERDELER:
         yarim = k / (OKTAV / 12)
-        rows.append({
-            "Perde": ad,
-            "Koma": k,
-            "Yaklaşık Batı": _BATI[int(round(yarim)) % 12],
-            "ET sapması (koma)": round(k - round(yarim) * OKTAV / 12, 2),
-        })
+        rows.append({"Perde": ad, "Koma": k,
+                     "Yaklaşık Batı": _BATI[int(round(yarim)) % 12],
+                     "ET sapması (koma)": round(k - round(yarim) * OKTAV / 12, 2)})
     return rows
 
 
-# -------------------------------------------------------------------- aktarım
 def _en_yakin(x: float) -> tuple[str, float, float]:
-    """x koma konumuna en yakın perde: (ad, koma, sapma)."""
     if x in _KOMA_AD:
         return _KOMA_AD[x], x, 0.0
     en_iyi = None
@@ -252,12 +171,9 @@ def _en_yakin(x: float) -> tuple[str, float, float]:
     return en_iyi
 
 
-def _aralik(perdeler: list[str]) -> list[int]:
-    return [koma(b) - koma(a) for a, b in zip(perdeler, perdeler[1:])]
-
-
-for _c in CESNILER:                      # aralıklar ızgaradan hesaplanır
-    _c["aralik"] = _aralik(_c["perdeler"])
+for _c in CESNILER:
+    _c["aralik"] = [koma(b) - koma(a)
+                    for a, b in zip(_c["perdeler"], _c["perdeler"][1:])]
 
 
 def _cesni_al(cesni) -> dict:
@@ -271,7 +187,6 @@ def _cesni_al(cesni) -> dict:
 
 
 def cesni_uygula(cesni, kok: str) -> list[str]:
-    """Çeşniyi verilen kök perde üzerine aktarır; her adım en yakın perdeye oturur."""
     c = _cesni_al(cesni)
     x = float(koma(kok))
     sonuc = [_en_yakin(x)[0]]
@@ -282,7 +197,6 @@ def cesni_uygula(cesni, kok: str) -> list[str]:
 
 
 def cesni_sapma(cesni, kok: str) -> float:
-    """Aktarımın ızgaraya otururken yaptığı toplam sapma (koma)."""
     c = _cesni_al(cesni)
     x = float(koma(kok))
     toplam = abs(_en_yakin(x)[2])
@@ -293,11 +207,6 @@ def cesni_sapma(cesni, kok: str) -> float:
 
 
 def cesni_esles(perdeler, en_iyi: int = 12) -> list[dict]:
-    """Gözlenen perde kümesini kütüphanedeki tüm aktarımlarla karşılaştırır.
-
-    skor   : çeşninin perdelerinden kaçta kaçı gözlemde var (0-1)
-    kapsam : gözlenen perdelerin kaçta kaçı çeşniyle açıklanıyor (0-1)
-    """
     gozlem = set()
     for p in perdeler:
         try:
@@ -306,7 +215,6 @@ def cesni_esles(perdeler, en_iyi: int = 12) -> list[dict]:
             continue
     if not gozlem:
         return []
-
     sonuc = []
     for c in CESNILER:
         for kok in perde_adlari():
@@ -315,50 +223,28 @@ def cesni_esles(perdeler, en_iyi: int = 12) -> list[dict]:
             ortak = gozlem & kume
             if not ortak:
                 continue
-            sonuc.append({
-                "ad": c["ad"],
-                "tip": c["tip"],
-                "kok": kok,
-                "skor": round(len(ortak) / len(kume), 3),
-                "kapsam": round(len(ortak) / len(gozlem), 3),
-                "perdeler": " – ".join(d),
-            })
+            sonuc.append({"ad": c["ad"], "tip": c["tip"], "kok": kok,
+                          "skor": round(len(ortak) / len(kume), 3),
+                          "kapsam": round(len(ortak) / len(gozlem), 3),
+                          "perdeler": " – ".join(d)})
     sonuc.sort(key=lambda r: (-r["skor"], -r["kapsam"]))
     return sonuc[:en_iyi]
 
 
-# -------------------------------------------------------------------- denetim
-def dogrula() -> None:
-    print("=== PERDE IZGARASI (Dügâh = 0 koma) ===")
+if __name__ == "__main__":
+    print("=== PERDELER ===")
     for r in perde_tablosu():
-        print(f"  {r['Perde']:<18}{r['Koma']:>5} koma   "
-              f"{r['Yaklaşık Batı']:<6} (ET sapma {r['ET sapması (koma)']:+.2f})")
-    ks = [k for _, k in PERDELER]
-    print("  sıra artan mı:", ks == sorted(ks))
-
+        print(f"{r['Perde']:<18}{r['Koma']:>5} koma  {r['Yaklaşık Batı']}")
     print("\n=== MAKAM DİZİLERİ ===")
     for ad, v in MAKAMLAR.items():
         d = v["dizi"]
         ar = [koma(b) - koma(a) for a, b in zip(d, d[1:])]
         toplam = koma(d[-1]) - koma(d[0])
-        imza = "ok" if toplam == OKTAV else "KONTROL ET"
-        bayrak = "" if v["dogrulandi"] else "  [doğrulanmadı]"
-        print(f"  {ad:<15} {' – '.join(d)}")
-        print(f"  {'':<15} aralık: {'-'.join(map(str, ar))}  "
-              f"toplam {toplam} koma ({imza}){bayrak}")
-
-    print("\n=== ÇEŞNİ KÜTÜPHANESİ ===")
+        print(f"{ad:<15} {'-'.join(map(str, ar)):<26} toplam {toplam}"
+              f"{'' if v['dogrulandi'] else '  [doğrulanmadı]'}")
+    print("\n=== ÇEŞNİLER ===")
     for c in CESNILER:
-        t = sum(c["aralik"])
         beklenen = 22 if c["tip"] == "dörtlü" else 31
-        imza = "ok" if t == beklenen else f"KONTROL ET (beklenen {beklenen})"
-        print(f"  {c['ad']:<20}{c['tip']:<7}"
-              f"{'-'.join(map(str, c['aralik'])):<14}toplam {t} ({imza})")
-        print(f"  {'':<20}{c['ornek_kok']}: {' – '.join(c['perdeler'])}")
-
-    print("\nDOGRULANDI =", DOGRULANDI)
-    print("Doğrulanmamış makamlar:", ", ".join(dogrulanmamis_makamlar()) or "—")
-
-
-if __name__ == "__main__":
-    dogrula()
+        print(f"{c['ad']:<20}{'-'.join(map(str, c['aralik'])):<14}"
+              f"toplam {sum(c['aralik'])} (beklenen {beklenen})")
+    print("\nDoğrulanmamış:", ", ".join(dogrulanmamis_makamlar()))

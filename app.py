@@ -117,7 +117,7 @@ def musicxml_alter_to_koma(step: str, alter_str: str) -> int:
     return taban + round(alter_val * 4.5)
 
 
-def eslesen_yapilari_bul(dereceler_koma: list[int]) -> list[dict[str, Any]]:
+def eslesen_yapilari_bul(dereceler_koma: list[int], min_ortak: int = 2) -> list[dict[str, Any]]:
     hedef = set(dereceler_koma)
     aday_eksenler = sorted(hedef)
     eslesmeler: list[dict[str, Any]] = []
@@ -125,7 +125,7 @@ def eslesen_yapilari_bul(dereceler_koma: list[int]) -> list[dict[str, Any]]:
         for eksen in aday_eksenler:
             aktarilmis = set(yapiyi_aktar(ad, eksen))
             ortak = sorted(hedef & aktarilmis)
-            if len(ortak) >= 3:
+            if len(ortak) >= min_ortak:
                 eslesmeler.append(
                     {
                         "Yapı": ad,
@@ -138,7 +138,7 @@ def eslesen_yapilari_bul(dereceler_koma: list[int]) -> list[dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
-# 3. MusicXML Okuma, Hece Birleştirme ve Kelime Tespiti
+# 3. MusicXML Okuma, Uzatma Mirası ve Kelime Tespiti
 # ---------------------------------------------------------------------------
 
 ORNEK_MUSICXML = """<?xml version="1.0" encoding="UTF-8"?>
@@ -149,40 +149,56 @@ ORNEK_MUSICXML = """<?xml version="1.0" encoding="UTF-8"?>
       <note><pitch><step>E</step><octave>4</octave></pitch><lyric><syllabic>end</syllabic><text>dem</text></lyric></note>
       <note><pitch><step>F</step><octave>4</octave></pitch><lyric><syllabic>begin</syllabic><text>Hav</text></lyric></note>
       <note><pitch><step>C</step><octave>4</octave></pitch><lyric><syllabic>end</syllabic><text>va</text></lyric></note>
-      <note><pitch><step>G</step><octave>4</octave></pitch><lyric><syllabic>single</syllabic><text>sevgi</text></lyric></note>
-      <note><pitch><step>D</step><octave>4</octave></pitch><lyric><syllabic>single</syllabic><text>yar</text></lyric></note>
-      <note><pitch><step>C</step><octave>4</octave></pitch><lyric><syllabic>single</syllabic><text>bülbül</text></lyric></note>
+      <note><pitch><step>G</step><octave>4</octave></pitch><lyric><syllabic>single</syllabic><text>Hak</text></lyric></note>
+      <note><pitch><step>D</step><octave>4</octave></pitch><lyric><syllabic>single</syllabic><text>gelin</text></lyric></note>
+      <note><pitch><step>C</step><octave>4</octave></pitch><lyric><syllabic>single</syllabic><text>düğün</text></lyric></note>
     </measure>
   </part>
 </score-partwise>
 """
 
 
-def musicxml_oku(xml_yolu: Path) -> list[dict[str, Any]]:
+def _lyric_metni_topla(lyric_el: ET.Element) -> str:
+    parcalar: list[str] = []
+    for child in lyric_el:
+        tag = child.tag.split("}")[-1]
+        if tag == "text" and child.text:
+            parcalar.append(child.text.strip())
+        elif tag == "elision":
+            parcalar.append(child.text.strip() if child.text else "")
+    return "".join(parcalar).strip()
+
+
+def musicxml_oku(xml_yolu: Path, uzatma_mirasi: bool = True) -> list[dict[str, Any]]:
     root = ET.parse(xml_yolu).getroot()
     ham_notalar: list[dict[str, Any]] = []
     aktif_hece = ""
     aktif_syllabic = "single"
-    uzatma_var = False
+    aktif_kelime_miras = ""
 
     for note in root.iter("note"):
         if note.find("rest") is not None:
             continue
+
         lyric_el = note.find("./lyric")
+        hece_bu_notada = ""
+        syl_bu_notada = "single"
+        extend_var = False
+
         if lyric_el is not None:
-            text_el = lyric_el.find("text")
+            hece_bu_notada = _lyric_metni_topla(lyric_el)
             syl_el = lyric_el.find("syllabic")
-            ext_el = lyric_el.find("extend")
-            uzatma_var = ext_el is not None
-            if text_el is not None and text_el.text:
-                aktif_hece = text_el.text.strip()
-                aktif_syllabic = (
-                    syl_el.text.strip().lower()
-                    if syl_el is not None and syl_el.text
-                    else "single"
-                )
-        elif not uzatma_var:
-            # Yeni notada lyric yoksa ve extend yoksa önceki heceyi tekrarlamamak için boş bırak
+            extend_var = lyric_el.find("extend") is not None
+            if syl_el is not None and syl_el.text:
+                syl_bu_notada = syl_el.text.strip().lower()
+
+        if hece_bu_notada:
+            aktif_hece = hece_bu_notada
+            aktif_syllabic = syl_bu_notada
+        elif uzatma_mirasi and (extend_var or note.find("./tie[@type='stop']") is not None or note.find("./notations/tied[@type='stop']") is not None):
+            hece_bu_notada = aktif_hece
+            syl_bu_notada = aktif_syllabic
+        else:
             aktif_hece = ""
             aktif_syllabic = "single"
 
@@ -194,15 +210,14 @@ def musicxml_oku(xml_yolu: Path) -> list[dict[str, Any]]:
         koma = musicxml_alter_to_koma(step, alter)
         ham_notalar.append(
             {
-                "hece": aktif_hece,
-                "syllabic": aktif_syllabic,
+                "hece": hece_bu_notada,
+                "syllabic": syl_bu_notada,
                 "perde": step,
                 "alter": alter,
                 "koma": koma,
             }
         )
 
-    # Hece zincirlerini tam kelimeye birleştir
     kelime_buffer: list[str] = []
     kelime_indeksleri: list[tuple[int, int]] = []
     kelimeler: list[str] = []
@@ -250,11 +265,15 @@ def musicxml_oku(xml_yolu: Path) -> list[dict[str, Any]]:
     sonuc: list[dict[str, Any]] = []
     for i, n in enumerate(ham_notalar):
         kelime = nota_kelime_haritasi.get(i, n["hece"])
+        if kelime:
+            aktif_kelime_miras = kelime
+        elif uzatma_mirasi and aktif_kelime_miras:
+            kelime = f"{aktif_kelime_miras} (uzatma)"
         sonuc.append(
             {
                 "hece": n["hece"],
                 "kelime": kelime,
-                "kelime_norm": tr_normalize(kelime),
+                "kelime_norm": tr_normalize(kelime.replace("(uzatma)", "")),
                 "perde": n["perde"],
                 "alter": n["alter"],
                 "koma": n["koma"],
@@ -314,10 +333,15 @@ def main() -> None:
         st.warning(f"Veri Kalitesi Uyarısı: {u}")
 
     st.subheader("MusicXML Yükleme / Örnek Test")
-    yuklenen = st.file_uploader(
-        "Kendi .musicxml / .xml dosyanızı yükleyin (boş bırakırsanız örnek test çalışır):",
-        type=["musicxml", "xml"],
-    )
+    col_u1, col_u2 = st.columns([3, 1])
+    with col_u1:
+        yuklenen = st.file_uploader(
+            "Kendi .musicxml / .xml dosyanızı yükleyin (boş bırakırsanız örnek test çalışır):",
+            type=["musicxml", "xml"],
+        )
+    with col_u2:
+        uzatma_mirasi = st.checkbox("Boş notalara uzatma mirası ver", value=True)
+        min_ortak = st.number_input("Min. ortak dörtlü/beşli perde", min_value=2, max_value=5, value=2)
 
     if yuklenen is not None:
         with tempfile.NamedTemporaryFile(delete=False, suffix=".xml") as tmp:
@@ -328,7 +352,7 @@ def main() -> None:
             tmp.write(ORNEK_MUSICXML)
             xml_yolu = Path(tmp.name)
 
-    hizalanan = musicxml_oku(xml_yolu)
+    hizalanan = musicxml_oku(xml_yolu, uzatma_mirasi=uzatma_mirasi)
     df = pd.DataFrame(hizalanan)
 
     with st.expander("Hizalanan Notalar, Birleşik Kelimeler ve Dizi Dereceleri (Pesten Tize 1, 2, 3...)"):
@@ -345,7 +369,13 @@ def main() -> None:
                 continue
 
             ort_derece = round(sum(n["derece"] for n in eslesen) / len(eslesen), 2)
-            tespit_edilen_kelimeler = list(dict.fromkeys(n["kelime"] for n in eslesen if len(tr_normalize(n["kelime"])) >= 3))
+            tespit_edilen_kelimeler = list(
+                dict.fromkeys(
+                    n["kelime"].replace(" (uzatma)", "")
+                    for n in eslesen
+                    if len(tr_normalize(n["kelime"])) >= 3
+                )
+            )
 
             col1, col2 = st.columns([1, 2])
             with col1:
@@ -354,13 +384,15 @@ def main() -> None:
             with col2:
                 grafik_df = pd.DataFrame(
                     {"Derece": [n["derece"] for n in eslesen]},
-                    index=[f"{n['kelime']} ({n['hece']})" for n in eslesen],
+                    index=[f"{n['kelime']} ({n['hece'] or 'uzatma'})" for n in eslesen],
                 )
                 st.bar_chart(grafik_df)
 
-            yapilar = eslesen_yapilari_bul([n["koma"] for n in eslesen])
+            yapilar = eslesen_yapilari_bul([n["koma"] for n in eslesen], min_ortak=int(min_ortak))
             if yapilar:
                 st.dataframe(pd.DataFrame(yapilar), use_container_width=True)
+            else:
+                st.caption("Bu tema için seçilen eşikte aktarılmış dörtlü/beşli örtüşmesi oluşmadı.")
 
 
 if __name__ == "__main__":

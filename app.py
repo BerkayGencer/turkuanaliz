@@ -1,22 +1,41 @@
 # -*- coding: utf-8 -*-
 """app.py — Amasya Türküleri tema ve makam analizi (Streamlit).
 
-Depoda aynı kök dizinde olması gerekenler:
-    app.py, veri_olustur.py, sozler.py, nazariye.py, tema.py,
-    musicxml.py, analiz.py, requirements.txt
+app.py ile aynı kök dizinde bulunması gerekenler:
+    veri_olustur.py, sozler.py, nazariye.py, tema.py, musicxml.py,
+    analiz.py, requirements.txt
 """
 
 from __future__ import annotations
+
+from pathlib import Path
 
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-import analiz
-import musicxml
-import nazariye
-import tema
-import veri_olustur
+BURASI = Path(__file__).resolve().parent
+GEREKLI = ["app.py", "veri_olustur.py", "sozler.py", "nazariye.py",
+           "tema.py", "musicxml.py", "analiz.py", "requirements.txt"]
+
+_MODUL_HATA = None
+try:
+    import analiz
+    import musicxml
+    import nazariye
+    import tema
+except Exception as _h:
+    _MODUL_HATA = f"Proje modülleri import edilemedi: {_h}"
+    analiz = musicxml = nazariye = tema = None
+
+_VERI_HATA = None
+try:
+    import veri_olustur
+except Exception as _h:
+    veri_olustur = None
+    _VERI_HATA = (f"`veri_olustur.py` import edilemedi ({_h}). Dosya app.py "
+                  "ile aynı kök dizinde olmalı ve adı birebir "
+                  "`veri_olustur.py` olmalı.")
 
 st.set_page_config(page_title="Amasya Türküleri Analizi",
                    page_icon="🎵", layout="wide")
@@ -24,9 +43,11 @@ st.set_page_config(page_title="Amasya Türküleri Analizi",
 
 @st.cache_data(show_spinner=False)
 def veri_yukle() -> dict:
+    if veri_olustur is None:
+        return {"turkuler": [], "_hata": _VERI_HATA}
     try:
         turkuler = veri_olustur.turkuleri_uret()
-    except Exception as hata:                          # noqa: BLE001
+    except Exception as hata:
         return {"turkuler": [], "_hata": f"Veri üretilemedi: {hata}"}
     if not turkuler:
         return {"turkuler": [], "_hata": "veri_olustur.py boş liste döndürdü."}
@@ -38,13 +59,13 @@ def perde_tablosu() -> pd.DataFrame:
     return pd.DataFrame(nazariye.perde_tablosu())
 
 
-def dizi_al(turku: dict) -> list[str]:
+def dizi_al(turku: dict) -> list:
     if turku.get("dizi"):
         return list(turku["dizi"])
     return nazariye.dizi(turku["makam"])
 
 
-def dizi_cercevesi(dizi: list[str]) -> pd.DataFrame:
+def dizi_cercevesi(dizi: list) -> pd.DataFrame:
     karar = dizi[0]
     return pd.DataFrame([{"Sıra": i, "Perde": p,
                           "Karara göre koma": nazariye.koma_farki(karar, p)}
@@ -91,14 +112,41 @@ def tema_cesni_tablosu(kelime_df: pd.DataFrame, tk: str) -> pd.DataFrame:
     return pd.DataFrame(esles).head(10) if esles else pd.DataFrame()
 
 
-def main():
-    veri = veri_yukle()
-    turkuler = veri.get("turkuler", [])
+def dosya_paneli(turkuler: list, hata) -> None:
+    """Sol menüdeki dosya denetimi; st.stop() çağrılmadan önce çizilir."""
+    with st.sidebar.expander("Dosya denetimi", expanded=bool(hata)):
+        for ad in GEREKLI:
+            ok = (BURASI / ad).exists()
+            st.write(("✅ " if ok else "❌ ") + f"`{ad}`")
+        if veri_olustur is not None:
+            try:
+                sorun = veri_olustur.eksikler()
+                st.write("Veri sorunu: "
+                         + ("; ".join(sorun) if sorun else "yok"))
+            except Exception as h:
+                st.write(f"Veri denetimi çalışmadı: {h}")
+        st.write(f"Kayıt sayısı: **{len(turkuler)}**")
+        if nazariye is not None:
+            st.write("Doğrulanmamış makam: "
+                     + (", ".join(nazariye.dogrulanmamis_makamlar()) or "—"))
+        if st.button("Önbelleği temizle"):
+            st.cache_data.clear()
+            st.rerun()
 
+
+def main() -> None:
     st.title("Amasya Türküleri — Tema ve Makam Analizi")
 
-    if veri.get("_hata"):
-        st.error(veri["_hata"])
+    veri = veri_yukle()
+    turkuler = veri.get("turkuler", [])
+    hata = veri.get("_hata")
+    dosya_paneli(turkuler, hata or _MODUL_HATA)
+
+    if _MODUL_HATA:
+        st.error(_MODUL_HATA)
+        st.stop()
+    if hata:
+        st.error(hata)
         st.stop()
 
     if getattr(nazariye, "DOGRULANDI", True) is False:
@@ -119,20 +167,10 @@ def main():
         st.sidebar.markdown(f"**İkincil makam:** {turku['ikincil_makam']}")
     st.sidebar.divider()
 
-    with st.sidebar.expander("Veri denetimi"):
-        st.write(f"Kayıt sayısı: **{len(turkuler)}**")
-        sorun = veri_olustur.eksikler()
-        st.write("Sorun: " + ("; ".join(sorun) if sorun else "yok"))
-        st.write("Doğrulanmamış makam: " +
-                 (", ".join(nazariye.dogrulanmamis_makamlar()) or "—"))
-        if st.button("Önbelleği temizle"):
-            st.cache_data.clear()
-            st.rerun()
-
     try:
         dizi = dizi_al(turku)
-    except KeyError as hata:
-        st.error(f"Makam dizisi alınamadı: {hata}")
+    except KeyError as h:
+        st.error(f"Makam dizisi alınamadı: {h}")
         st.stop()
 
     soz_tema = tema.soz_temalari(turku.get("sozler", ""))
@@ -215,8 +253,8 @@ def main():
         else:
             try:
                 nota = musicxml.parse(yuklenen.getvalue())
-            except Exception as hata:                  # noqa: BLE001
-                st.error(f"Dosya ayrıştırılamadı: {hata}")
+            except Exception as h:
+                st.error(f"Dosya ayrıştırılamadı: {h}")
                 st.stop()
 
             st.write(f"**{len(nota['notes'])} nota** ayrıştırıldı. "
@@ -227,8 +265,8 @@ def main():
             try:
                 kelime_df = analiz.nota_tablosu(
                     nota, dizi, yontem=yontem, sozler=turku.get("sozler", ""))
-            except Exception as hata:                  # noqa: BLE001
-                st.error(f"Analiz çalışmadı: {hata}")
+            except Exception as h:
+                st.error(f"Analiz çalışmadı: {h}")
                 st.stop()
 
             if kelime_df is None or kelime_df.empty:
@@ -305,7 +343,8 @@ def main():
 
         c1, c2 = st.columns(2)
         with c1:
-            cesni_ad = st.selectbox("Çeşni", [c["ad"] for c in nazariye.CESNILER])
+            cesni_ad = st.selectbox("Çeşni",
+                                    [c["ad"] for c in nazariye.CESNILER])
         with c2:
             kok = st.selectbox("Kök perde", nazariye.perde_adlari())
 
@@ -330,21 +369,23 @@ def main():
             "tema vuruş frekansı ve dizelerle raporlanır. Gövde karşılaştırması "
             "Türkçe ek alan biçimleri yakalar; yanlış pozitifler elle "
             "denetlenmelidir.\n\n"
-            "**Dizi derecesi.** Dizi pesten tize 1'den numaralandırılır; ortalama, "
-            "kelimeye denk gelen notaların derece numaraları üzerinden alınır. "
-            "İkinci ölçü olarak karar perdesine göre koma değeri hesaplanır, çünkü "
-            "makam dizilerinde aralıklar eşit değildir.\n\n"
+            "**Dizi derecesi.** Dizi pesten tize 1'den numaralandırılır; "
+            "ortalama, kelimeye denk gelen notaların derece numaraları üzerinden "
+            "alınır. İkinci ölçü olarak karar perdesine göre koma değeri "
+            "hesaplanır, çünkü makam dizilerinde aralıklar eşit değildir.\n\n"
             "**Çeşni eşleştirmesi.** Her tema için toplanan perdeler, "
-            "kütüphanedeki dörtlü ve beşlilerin tüm aktarımlarıyla karşılaştırılır; "
-            "*skor* (çeşninin ne kadarı gözlemde var) ve *kapsam* (gözlemin ne "
-            "kadarı çeşniyle açıklanıyor) ayrı sütunlarda verilir.\n\n"
+            "kütüphanedeki dörtlü ve beşlilerin tüm aktarımlarıyla "
+            "karşılaştırılır; *skor* (çeşninin ne kadarı gözlemde var) ve "
+            "*kapsam* (gözlemin ne kadarı çeşniyle açıklanıyor) ayrı sütunlarda "
+            "verilir.\n\n"
             "**Belirsizlikler.** `el` ve `can` maddeleri ayıklandı; `gül` hem "
             "çiçek hem sevgili anlamında geçtiği için iki temada bırakıldı ve "
             "belirsizlik olarak raporlanmalıdır.\n\n"
             "**Sınırlılık.** Söz–nota hizalaması `<lyric><text>` etiketlerine "
             "dayanır; etiket yoksa sezgisel hizalama deneyseldir. Kayıtlar arası "
-            "diapazon farkı, notaların diziye hizalanmasıyla kısmen telafi edilir. "
-            "Perde koma değerleri doğrulanmadan sayısal sonuç paylaşılmamalıdır.")
+            "diapazon farkı, notaların diziye hizalanmasıyla kısmen telafi "
+            "edilir. Perde koma değerleri doğrulanmadan sayısal sonuç "
+            "paylaşılmamalıdır.")
 
 
 if __name__ == "__main__":

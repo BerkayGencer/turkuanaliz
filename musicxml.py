@@ -1,15 +1,9 @@
 # -*- coding: utf-8 -*-
 """musicxml.py — MusicXML / MXL ayrıştırma ve perde konumuna çevirme.
 
-Perde hesabı: (step, alter, octave) -> MIDI yarım ton -> koma.
-Dügâh referansı varsayılan A4 (MIDI 69); referans_midi ile değiştirilir.
-Koma/semiton oranı oktavın 53 eşit parçasından gelir.
-
-Kaynak dosya koma düzeyindeki işareti yazmıyorsa o bilgi geri getirilemez;
-"koma" sütunu yazılan alter değerinin karşılığıdır, sapma analizde raporlanır.
-
-app.py yalnızca parse() bekler:
-    parse(kaynak) -> {"notes": DataFrame, "has_lyrics": bool, "uyarilar": [...]}
+(step, alter, octave) -> MIDI yarım ton -> koma. Dügâh referansı varsayılan
+A4 (MIDI 69); referans_midi ile değiştirilir. Kaynak dosya koma düzeyindeki
+işareti yazmıyorsa o bilgi geri getirilemez; sapma analizde raporlanır.
 """
 
 from __future__ import annotations
@@ -116,18 +110,16 @@ def _nota_satiri(nota, referans_midi: int) -> dict | None:
     except ValueError:
         sure = 0.0
 
-    return {
-        "step": step, "alter": alter, "oktav": oktav,
-        "midi": round(midi, 3), "koma": round(koma, 3), "sure": sure,
-        "tur": _metin(nota, "type"), "hece": hece, "syllabic": syllabic,
-        "bagli": bagli, "akor": _cocuk(nota, "chord") is not None,
-        "sus": _cocuk(nota, "grace") is not None, "ses": _metin(nota, "voice", "1"),
-    }
+    return {"step": step, "alter": alter, "oktav": oktav,
+            "midi": round(midi, 3), "koma": round(koma, 3), "sure": sure,
+            "tur": _metin(nota, "type"), "hece": hece, "syllabic": syllabic,
+            "bagli": bagli, "akor": _cocuk(nota, "chord") is not None,
+            "sus": _cocuk(nota, "grace") is not None,
+            "ses": _metin(nota, "voice", "1")}
 
 
 def _part_notalari(part, referans_midi: int, uyarilar: list[str]) -> list[dict]:
-    satirlar = []
-    sesler = set()
+    satirlar, sesler = [], set()
     for olcu in _cocuklar(part, "measure"):
         olcu_no = olcu.get("number", "")
         for nota in _cocuklar(olcu, "note"):
@@ -187,10 +179,8 @@ def parse(kaynak, part_sec: str | None = None, referans_midi: int = 69) -> dict:
     if df.empty:
         raise ValueError("Dosyada perde bilgisi taşıyan nota bulunamadı.")
 
-    kolonlar = ["sira", "part", "olcu", "step", "alter", "oktav", "midi",
-                "koma", "sure", "tur", "hece", "syllabic", "bagli", "akor",
-                "ses"]
-    df = df[kolonlar]
+    df = df[["sira", "part", "olcu", "step", "alter", "oktav", "midi", "koma",
+             "sure", "tur", "hece", "syllabic", "bagli", "akor", "ses"]]
 
     has_lyrics = bool(df["hece"].astype(str).str.strip().any())
     if not has_lyrics:
@@ -209,21 +199,11 @@ def parse(kaynak, part_sec: str | None = None, referans_midi: int = 69) -> dict:
             "parts": list(cozulmus), "secili_part": secili, "uyarilar": uyarilar}
 
 
-def ozet(nota: dict) -> str:
-    df = nota["notes"]
-    return (f"Başlık      : {nota.get('title') or '—'}\n"
-            f"Part        : {nota.get('secili_part')} "
-            f"({', '.join(nota.get('parts', []))})\n"
-            f"Nota sayısı : {len(df)}\n"
-            f"Lyric       : {'var' if nota.get('has_lyrics') else 'yok'}\n"
-            f"Koma aralığı: {df['koma'].min():.1f} … {df['koma'].max():.1f}\n"
-            f"Ölçü sayısı : {df['olcu'].nunique()}\n"
-            + ("Uyarılar    :\n  - " + "\n  - ".join(nota["uyarilar"])
-               if nota.get("uyarilar") else "Uyarı       : —"))
-
-
 if __name__ == "__main__":
     import sys
     if len(sys.argv) < 2:
         raise SystemExit("Kullanım: python musicxml.py dosya.musicxml")
-    print(ozet(parse(sys.argv[1])))
+    n = parse(sys.argv[1])
+    print(f"{len(n['notes'])} nota, lyric: {n['has_lyrics']}")
+    for u in n["uyarilar"]:
+        print(" -", u)

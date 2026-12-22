@@ -1,13 +1,14 @@
 # -*- coding: utf-8 -*-
 """app.py — Amasya Türküleri tema ve makam analizi (Streamlit).
 
-app.py ile aynı kök dizinde bulunması gerekenler:
-    sozler.py, nazariye.py, tema.py, musicxml.py, analiz.py, usul.py,
-    kelime_nota.py, requirements.txt
+Modüller tek tek yüklenir: biri eksik veya bozuksa yalnızca ona bağlı sekme
+kapanır; uygulamanın geri kalanı (48 kayıt, söz analizi, makam dizisi)
+çalışmaya devam eder. Böylece tek bir eksik dosya bütün uygulamayı düşürmez.
 """
 
 from __future__ import annotations
 
+import importlib
 from pathlib import Path
 
 import pandas as pd
@@ -16,24 +17,34 @@ import streamlit as st
 
 BURASI = Path(__file__).resolve().parent
 
-GEREKLI = ["app.py", "sozler.py", "nazariye.py", "tema.py",
-           "musicxml.py", "analiz.py", "usul.py", "kelime_nota.py",
-           "requirements.txt"]
-
 # ------------------------------------------------------------------ import
-_MODUL_HATA = None
+_ADLAR = ("analiz", "kelime_nota", "musicxml", "nazariye", "tema", "usul")
+
+_MODUL: dict = {}
+_SORUN: dict = {}
+for _ad in _ADLAR:
+    try:
+        _MODUL[_ad] = importlib.import_module(_ad)
+    except Exception as _h:                                # noqa: BLE001
+        _MODUL[_ad] = None
+        _SORUN[_ad] = f"{type(_h).__name__}: {_h}"
+
+analiz = _MODUL["analiz"]
+kelime_nota = _MODUL["kelime_nota"]
+musicxml = _MODUL["musicxml"]
+nazariye = _MODUL["nazariye"]
+tema = _MODUL["tema"]
+usul = _MODUL["usul"]
+
 try:
-    import analiz
-    import kelime_nota
-    import musicxml
-    import nazariye
-    import tema
-    import usul
     from sozler import SOZLER
 except Exception as _h:                                    # noqa: BLE001
-    _MODUL_HATA = f"Proje modülleri import edilemedi: {_h}"
-    analiz = kelime_nota = musicxml = nazariye = tema = usul = None
     SOZLER = {}
+    _SORUN["sozler"] = f"{type(_h).__name__}: {_h}"
+
+# Bunlar yoksa uygulama anlamlı çalışamaz; geri kalanı opsiyonel.
+KRITIK = ("nazariye", "tema", "sozler")
+_KRITIK_EKSIK = [a for a in KRITIK if a in _SORUN]
 
 
 # ------------------------------------------------------------ makam tablosu
@@ -139,8 +150,6 @@ st.set_page_config(page_title="Amasya Türküleri Analizi",
 # ------------------------------------------------------------------ veri
 @st.cache_data(show_spinner=False)
 def veri_yukle() -> dict:
-    if _MODUL_HATA:
-        return {"turkuler": [], "_hata": _MODUL_HATA}
     try:
         turkuler = turkuleri_uret()
     except Exception as hata:                              # noqa: BLE001
@@ -209,34 +218,31 @@ def tema_cesni_tablosu(kelime_df: pd.DataFrame, tk: str) -> pd.DataFrame:
     return pd.DataFrame(esles).head(10) if esles else pd.DataFrame()
 
 
-def dosya_paneli(turkuler: list, hata) -> None:
-    """Sol menüdeki dosya denetimi; st.stop() çağrılmadan önce çizilir."""
-    with st.sidebar.expander("Dosya denetimi", expanded=bool(hata)):
-        eksik = []
-        for ad in GEREKLI:
-            var = (BURASI / ad).exists()
-            if not var:
-                eksik.append(ad)
-            st.write(("✅ " if var else "❌ ") + f"`{ad}`")
+def modul_paneli(turkuler: list) -> None:
+    """Sol menü: hangi modül yüklendi, hangisi yüklenemedi ve neden."""
+    with st.sidebar.expander("Modül denetimi", expanded=bool(_SORUN)):
+        for ad in ("sozler",) + _ADLAR:
+            if ad in _SORUN:
+                st.write(f"❌ `{ad}.py` — {_SORUN[ad]}")
+            else:
+                st.write(f"✅ `{ad}.py`")
 
-        try:
-            adlar = sorted(p.name for p in BURASI.iterdir()
-                           if p.name not in (".git", "__pycache__"))
-        except OSError as e:
-            adlar = [f"(okunamadı: {e})"]
-
-        if eksik:
-            st.markdown("**Sunucudaki gerçek adlar**")
+        if _SORUN:
+            try:
+                adlar = sorted(p.name for p in BURASI.iterdir()
+                               if p.name not in (".git", "__pycache__"))
+            except OSError as e:
+                adlar = [f"(okunamadı: {e})"]
+            st.markdown("**Kök dizindeki dosyalar**")
             st.code("\n".join(adlar) if adlar else "(dizin boş)")
-            for ad in eksik:
-                hedef = ad.lower().replace("-", "_").replace(" ", "")
-                yakin = [a for a in adlar
-                         if a.lower().replace("-", "_").replace(" ", "") == hedef]
+            for ad in _SORUN:
+                yakin = [a for a in adlar if a.lower().startswith(ad.lower())]
+                yakin = [a for a in yakin if not a.endswith(".py")]
                 if yakin:
-                    st.warning(f"`{ad}` yerine şunlar var: "
+                    st.warning(f"`{ad}.py` yerine şunlar var: "
                                + ", ".join(f"`{x}`" for x in yakin))
 
-        if not _MODUL_HATA:
+        if nazariye is not None and SOZLER:
             try:
                 sorun = veri_eksikleri()
                 st.write("Veri sorunu: "
@@ -248,8 +254,10 @@ def dosya_paneli(turkuler: list, hata) -> None:
         if nazariye is not None:
             st.write("Doğrulanmamış makam: "
                      + (", ".join(nazariye.dogrulanmamis_makamlar()) or "—"))
-        if hata:
-            st.error(hata)
+            st.caption("Bu satır hata değil: o makamların dizi tanımı "
+                       "`dogrulandi: False` olarak işaretli, yani koma "
+                       "değerleri kaynakla karşılaştırılmadan sayı olarak "
+                       "kullanılmamalı.")
         if st.button("Önbelleği temizle"):
             st.cache_data.clear()
             st.rerun()
@@ -261,10 +269,13 @@ def main() -> None:
     veri = veri_yukle()
     turkuler = veri.get("turkuler", [])
     hata = veri.get("_hata")
-    dosya_paneli(turkuler, hata or _MODUL_HATA)
+    modul_paneli(turkuler)
 
-    if _MODUL_HATA:
-        st.error(_MODUL_HATA)
+    if _KRITIK_EKSIK:
+        st.error("Şu modüller yüklenemedi: **" + ", ".join(_KRITIK_EKSIK)
+                 + "**. Uygulama bu dosyalar olmadan çalışamaz.")
+        for ad in _KRITIK_EKSIK:
+            st.code(f"{ad}: {_SORUN[ad]}")
         st.stop()
     if hata:
         st.error(hata)
@@ -315,11 +326,14 @@ def main() -> None:
                    "Hüseyni'de 2. derece kuramda Segâh, portede Si bemol'dür.")
 
         st.markdown("**Diziyi oluşturan çeşniler**")
-        dilimler = analiz.cesni_esles(dizi)
-        if dilimler:
-            st.dataframe(pd.DataFrame(dilimler), hide_index=True)
+        if analiz is None:
+            st.info("Çeşni eşleşmesi için `analiz.py` gerekiyor.")
         else:
-            st.info("Bu dizi için çeşni eşleşmesi bulunamadı.")
+            dilimler = analiz.cesni_esles(dizi)
+            if dilimler:
+                st.dataframe(pd.DataFrame(dilimler), hide_index=True)
+            else:
+                st.info("Bu dizi için çeşni eşleşmesi bulunamadı.")
 
         with st.expander("Perde ızgarası"):
             st.dataframe(perde_tablosu(), hide_index=True)
@@ -408,172 +422,189 @@ def main() -> None:
 
     with t_nota:
         st.subheader("MusicXML nota analizi")
-        st.caption(f"Seçili türkü: **{turku['id']:02d} · {turku['adi']}** — "
-                   f"makam **{turku.get('makam', '—')}**, dizi: "
-                   + " – ".join(dizi))
-
-        yuklenen = st.file_uploader("MusicXML / XML / MXL dosyası seç",
-                                   type=["xml", "musicxml", "mxl"])
-        if yuklenen is not None:
-            st.session_state["nota_bayt"] = yuklenen.getvalue()
-            st.session_state["nota_ad"] = yuklenen.name
-
-        referans = st.selectbox(
-            "Dügâh hangi notaya karşılık geliyor?", list(REFERANSLAR),
-            key="referans_secim",
-            help="Bu seçim yalnızca koma değerlerinin sıfır noktasını "
-                 "kaydırır. Yanlış seçilirse bütün sayılar aynı miktarda "
-                 "kayar ama birbirine göre uzaklıklar değişmez.")
-        referans_midi = REFERANSLAR[referans]
-
-        yontem = "lyric"
-        if st.checkbox("Lyric etiketi yoksa sezgisel hizalama kullan "
-                       "(deneysel)", key="sezgi_zorla"):
-            yontem = "sezgi"
-
-        if yuklenen is None:
-            st.info("Dosya yüklenince nota sayısı, ses genişliği, perde "
-                    "dağılımı, kelime–nota hizalaması ve tema bazlı dizi "
-                    "dereceleri burada görünecek.")
-            st.markdown("**Deneme sırası**")
-            st.markdown(
-                "1. Soldan **01 · Adem Havva'yı Yarattı (Hüseyni)** seç.\n"
-                "2. Bu sekmeye dönüp dosyayı yükle.\n"
-                "3. **Perde dağılımı** tablosuna bak: en sık tekrar eden "
-                "değer karar perdesidir ve 0 koma civarında olmalı. Değilse "
-                "yukarıdaki referans perdeyi değiştir.\n"
-                "4. **Lyric: var** yazıyorsa hizalama doğrudan okunur; "
-                "**yok** ise hizalama tahminidir.")
+        if musicxml is None or analiz is None:
+            st.error("Bu sekme için `musicxml.py` ve `analiz.py` gerekiyor.")
+            for ad in ("musicxml", "analiz"):
+                if ad in _SORUN:
+                    st.code(f"{ad}: {_SORUN[ad]}")
         else:
-            st.write(f"**Dosya:** `{yuklenen.name}` · "
-                     f"{yuklenen.size / 1024:.1f} KB")
+            st.caption(f"Seçili türkü: **{turku['id']:02d} · {turku['adi']}** "
+                       f"— makam **{turku.get('makam', '—')}**, dizi: "
+                       + " – ".join(dizi))
 
-            try:
-                nota = musicxml.parse(yuklenen.getvalue(),
-                                      referans_midi=referans_midi)
-            except Exception as h:                          # noqa: BLE001
-                st.error(f"Dosya ayrıştırılamadı: {h}")
-                st.code(f"{type(h).__name__}: {h}")
-                st.stop()
+            yuklenen = st.file_uploader("MusicXML / XML / MXL dosyası seç",
+                                       type=["xml", "musicxml", "mxl"])
+            if yuklenen is not None:
+                st.session_state["nota_bayt"] = yuklenen.getvalue()
+                st.session_state["nota_ad"] = yuklenen.name
 
-            df_nota = nota["notes"]
-            karar_koma = nazariye.koma(dizi[0])
-            genislik = float(df_nota["koma"].max() - df_nota["koma"].min())
+            referans = st.selectbox(
+                "Dügâh hangi notaya karşılık geliyor?", list(REFERANSLAR),
+                key="referans_secim",
+                help="Bu seçim yalnızca koma değerlerinin sıfır noktasını "
+                     "kaydırır. Yanlış seçilirse bütün sayılar aynı miktarda "
+                     "kayar ama birbirine göre uzaklıklar değişmez.")
+            referans_midi = REFERANSLAR[referans]
 
-            m1, m2, m3, m4 = st.columns(4)
-            m1.metric("Nota", len(df_nota))
-            m2.metric("Farklı perde", int(df_nota["koma"].round(1).nunique()))
-            m3.metric("Ses genişliği (koma)", round(genislik, 1))
-            m4.metric("Lyric", "var" if nota.get("has_lyrics") else "yok")
+            yontem = "lyric"
+            if st.checkbox("Lyric etiketi yoksa sezgisel hizalama kullan "
+                           "(deneysel)", key="sezgi_zorla"):
+                yontem = "sezgi"
 
-            for u in nota.get("uyarilar", []):
-                st.warning(u)
-
-            st.markdown("**Perde dağılımı**")
-            st.caption("`koma (Dügâh=0)` sütunu dosyadaki perdenin ızgaradaki "
-                       "konumudur; `karara göre` sütunu dizinin ilk perdesine "
-                       "olan uzaklığıdır. En sık tekrar eden değer karar "
-                       "perdesi olmalı, yani `karara göre` sütununda 0.")
-            dagilim = (df_nota.assign(koma=df_nota["koma"].round(1))
-                       .groupby("koma").size().reset_index(name="nota")
-                       .sort_values("koma"))
-            dagilim["karara göre"] = (dagilim["koma"] - karar_koma).round(1)
-            st.dataframe(dagilim.rename(columns={"koma": "koma (Dügâh=0)",
-                                                 "nota": "Nota sayısı"}),
-                         hide_index=True)
-
-            fig_dag = go.Figure(go.Bar(x=dagilim["karara göre"],
-                                       y=dagilim["nota"],
-                                       marker_color="#55a868"))
-            fig_dag.update_layout(height=300, showlegend=False,
-                                  xaxis_title="Karar perdesine göre koma",
-                                  yaxis_title="Nota sayısı",
-                                  title="Perde dağılımı",
-                                  margin=dict(l=10, r=10, t=50, b=10))
-            st.plotly_chart(fig_dag)
-
-            try:
-                kelime_df = analiz.nota_tablosu(
-                    nota, dizi, yontem=yontem, sozler=turku.get("sozler", ""))
-            except Exception as h:                          # noqa: BLE001
-                st.error(f"Analiz çalışmadı: {h}")
-                st.stop()
-
-            if kelime_df is None or kelime_df.empty:
-                st.info("Hizalanmış kelime–nota çifti üretilemedi.")
+            if yuklenen is None:
+                st.info("Dosya yüklenince nota sayısı, ses genişliği, perde "
+                        "dağılımı, kelime–nota hizalaması ve tema bazlı dizi "
+                        "dereceleri burada görünecek.")
+                st.markdown("**Deneme sırası**")
+                st.markdown(
+                    "1. Soldan **01 · Adem Havva'yı Yarattı (Hüseyni)** "
+                    "seç.\n"
+                    "2. Bu sekmeye dönüp dosyayı yükle.\n"
+                    "3. **Perde dağılımı** tablosuna bak: en sık tekrar eden "
+                    "değer karar perdesidir ve 0 koma civarında olmalı. "
+                    "Değilse yukarıdaki referans perdeyi değiştir.\n"
+                    "4. **Lyric: var** yazıyorsa hizalama doğrudan okunur; "
+                    "**yok** ise hizalama tahminidir.")
             else:
-                st.markdown("**Kelime → nota hizalaması (ilk 30 satır)**")
-                st.dataframe(kelime_df.head(30), hide_index=True)
-                st.markdown("**Hizalama kalitesi**")
-                st.dataframe(analiz.hizalama_raporu(kelime_df),
+                st.write(f"**Dosya:** `{yuklenen.name}` · "
+                         f"{yuklenen.size / 1024:.1f} KB")
+
+                try:
+                    nota = musicxml.parse(yuklenen.getvalue(),
+                                          referans_midi=referans_midi)
+                except Exception as h:                      # noqa: BLE001
+                    st.error(f"Dosya ayrıştırılamadı: {h}")
+                    st.code(f"{type(h).__name__}: {h}")
+                    st.stop()
+
+                df_nota = nota["notes"]
+                karar_koma = nazariye.koma(dizi[0])
+                genislik = float(df_nota["koma"].max() - df_nota["koma"].min())
+
+                m1, m2, m3, m4 = st.columns(4)
+                m1.metric("Nota", len(df_nota))
+                m2.metric("Farklı perde",
+                          int(df_nota["koma"].round(1).nunique()))
+                m3.metric("Ses genişliği (koma)", round(genislik, 1))
+                m4.metric("Lyric", "var" if nota.get("has_lyrics") else "yok")
+
+                for u in nota.get("uyarilar", []):
+                    st.warning(u)
+
+                st.markdown("**Perde dağılımı**")
+                st.caption("`koma (Dügâh=0)` sütunu dosyadaki perdenin "
+                           "ızgaradaki konumudur; `karara göre` sütunu "
+                           "dizinin ilk perdesine olan uzaklığıdır. En sık "
+                           "tekrar eden değer karar perdesi olmalı, yani "
+                           "`karara göre` sütununda 0.")
+                dagilim = (df_nota.assign(koma=df_nota["koma"].round(1))
+                           .groupby("koma").size().reset_index(name="nota")
+                           .sort_values("koma"))
+                dagilim["karara göre"] = (dagilim["koma"] - karar_koma).round(1)
+                st.dataframe(dagilim.rename(columns={"koma": "koma (Dügâh=0)",
+                                                     "nota": "Nota sayısı"}),
                              hide_index=True)
 
-                st.markdown("**Dizi derecelerinin dağılımı**")
-                derece_say = (kelime_df.groupby(["derece", "perde"])
-                              .size().reset_index(name="nota")
-                              .sort_values("derece"))
-                st.dataframe(derece_say.rename(columns={
-                    "derece": "Dizi derecesi", "perde": "Perde",
-                    "nota": "Nota sayısı"}), hide_index=True)
+                fig_dag = go.Figure(go.Bar(x=dagilim["karara göre"],
+                                           y=dagilim["nota"],
+                                           marker_color="#55a868"))
+                fig_dag.update_layout(height=300, showlegend=False,
+                                      xaxis_title="Karar perdesine göre koma",
+                                      yaxis_title="Nota sayısı",
+                                      title="Perde dağılımı",
+                                      margin=dict(l=10, r=10, t=50, b=10))
+                st.plotly_chart(fig_dag)
 
-                g = tema_ortalamalari(kelime_df)
-                if g.empty:
-                    st.info("Nota hizalaması ile tema sözlüğü kesişmedi.")
+                try:
+                    kelime_df = analiz.nota_tablosu(
+                        nota, dizi, yontem=yontem,
+                        sozler=turku.get("sozler", ""))
+                except Exception as h:                      # noqa: BLE001
+                    st.error(f"Analiz çalışmadı: {h}")
+                    st.stop()
+
+                if kelime_df is None or kelime_df.empty:
+                    st.info("Hizalanmış kelime–nota çifti üretilemedi.")
                 else:
-                    st.markdown("### Tema bazlı nota ortalamaları")
-                    st.dataframe(g[["tema_ad", "n", "ort_derece", "ss_derece",
-                                    "ort_koma", "ss_koma"]].rename(columns={
-                        "tema_ad": "Tema", "n": "Nota sayısı",
-                        "ort_derece": "Ort. dizi derecesi",
-                        "ss_derece": "SS (derece)", "ort_koma": "Ort. koma",
-                        "ss_koma": "SS (koma)"}), hide_index=True)
+                    st.markdown("**Kelime → nota hizalaması (ilk 30 satır)**")
+                    st.dataframe(kelime_df.head(30), hide_index=True)
+                    st.markdown("**Hizalama kalitesi**")
+                    st.dataframe(analiz.hizalama_raporu(kelime_df),
+                                 hide_index=True)
 
-                    st.plotly_chart(cubuk_grafik(
-                        g, "ort_derece", "ss_derece",
-                        "Ortalama dizi derecesi", "#4c72b0",
-                        "Tema bazlı nota ortalamaları"))
-                    st.plotly_chart(cubuk_grafik(
-                        g, "ort_koma", "ss_koma", "Karardan uzaklık (koma)",
-                        "#dd8452", "Tema bazlı koma ortalamaları"))
+                    st.markdown("**Dizi derecelerinin dağılımı**")
+                    derece_say = (kelime_df.groupby(["derece", "perde"])
+                                  .size().reset_index(name="nota")
+                                  .sort_values("derece"))
+                    st.dataframe(derece_say.rename(columns={
+                        "derece": "Dizi derecesi", "perde": "Perde",
+                        "nota": "Nota sayısı"}), hide_index=True)
 
-                    kutu = kelime_df.copy()
-                    kutu["tema"] = kutu["kelime"].apply(tema.tema_bul)
-                    kutu = kutu.explode("tema").dropna(subset=["tema"])
-                    if not kutu.empty:
-                        fig = go.Figure()
-                        for tk, alt in kutu.groupby("tema"):
-                            fig.add_trace(go.Box(y=alt["derece"], name=tk,
-                                                 boxpoints="all", jitter=0.4))
-                        fig.update_layout(height=420, showlegend=False,
-                                          yaxis_title="Dizi derecesi",
-                                          title="Tema bazlı dağılım")
-                        st.plotly_chart(fig)
+                    g = tema_ortalamalari(kelime_df)
+                    if g.empty:
+                        st.info("Nota hizalaması ile tema sözlüğü kesişmedi.")
+                    else:
+                        st.markdown("### Tema bazlı nota ortalamaları")
+                        st.dataframe(g[["tema_ad", "n", "ort_derece",
+                                        "ss_derece", "ort_koma",
+                                        "ss_koma"]].rename(columns={
+                            "tema_ad": "Tema", "n": "Nota sayısı",
+                            "ort_derece": "Ort. dizi derecesi",
+                            "ss_derece": "SS (derece)",
+                            "ort_koma": "Ort. koma",
+                            "ss_koma": "SS (koma)"}), hide_index=True)
 
-                    st.markdown("### Tema → dörtlü / beşli eşleşmesi")
-                    for tk in sorted(
-                            soz_tema,
-                            key=lambda x: -sum(soz_tema[x]["kelimeler"].values())):
-                        with st.expander(tema.TEMALAR[tk]["ad"]):
-                            alt_g = g[g["tema"] == tk]
-                            if not alt_g.empty:
-                                s = alt_g.iloc[0]
-                                st.write(
-                                    f"**Ortalama:** {s['ort_derece']:.2f}. "
-                                    f"derece (SS {s['ss_derece']:.2f}) · "
-                                    f"{s['ort_koma']:.1f} koma "
-                                    f"(SS {s['ss_koma']:.1f}) · "
-                                    f"n = {int(s['n'])}")
-                            cdf = tema_cesni_tablosu(kelime_df, tk)
-                            if cdf.empty:
-                                st.caption("Bu tema için çeşni eşleşmesi yok.")
-                            else:
-                                st.dataframe(cdf, hide_index=True)
+                        st.plotly_chart(cubuk_grafik(
+                            g, "ort_derece", "ss_derece",
+                            "Ortalama dizi derecesi", "#4c72b0",
+                            "Tema bazlı nota ortalamaları"))
+                        st.plotly_chart(cubuk_grafik(
+                            g, "ort_koma", "ss_koma",
+                            "Karardan uzaklık (koma)", "#dd8452",
+                            "Tema bazlı koma ortalamaları"))
 
-                st.download_button(
-                    "Analiz tablosunu CSV indir",
-                    kelime_df.to_csv(index=False).encode("utf-8"),
-                    file_name=f"{turku['id']:02d}_analiz.csv",
-                    mime="text/csv")
+                        kutu = kelime_df.copy()
+                        kutu["tema"] = kutu["kelime"].apply(tema.tema_bul)
+                        kutu = kutu.explode("tema").dropna(subset=["tema"])
+                        if not kutu.empty:
+                            fig = go.Figure()
+                            for tk, alt in kutu.groupby("tema"):
+                                fig.add_trace(go.Box(y=alt["derece"], name=tk,
+                                                     boxpoints="all",
+                                                     jitter=0.4))
+                            fig.update_layout(height=420, showlegend=False,
+                                              yaxis_title="Dizi derecesi",
+                                              title="Tema bazlı dağılım")
+                            st.plotly_chart(fig)
+
+                        st.markdown("### Tema → dörtlü / beşli eşleşmesi")
+                        for tk in sorted(
+                                soz_tema,
+                                key=lambda x: -sum(
+                                    soz_tema[x]["kelimeler"].values())):
+                            with st.expander(tema.TEMALAR[tk]["ad"]):
+                                alt_g = g[g["tema"] == tk]
+                                if not alt_g.empty:
+                                    s = alt_g.iloc[0]
+                                    st.write(
+                                        f"**Ortalama:** "
+                                        f"{s['ort_derece']:.2f}. derece "
+                                        f"(SS {s['ss_derece']:.2f}) · "
+                                        f"{s['ort_koma']:.1f} koma "
+                                        f"(SS {s['ss_koma']:.1f}) · "
+                                        f"n = {int(s['n'])}")
+                                cdf = tema_cesni_tablosu(kelime_df, tk)
+                                if cdf.empty:
+                                    st.caption("Bu tema için çeşni "
+                                               "eşleşmesi yok.")
+                                else:
+                                    st.dataframe(cdf, hide_index=True)
+
+                    st.download_button(
+                        "Analiz tablosunu CSV indir",
+                        kelime_df.to_csv(index=False).encode("utf-8"),
+                        file_name=f"{turku['id']:02d}_analiz.csv",
+                        mime="text/csv")
 
     with t_kelime:
         st.subheader("Kelime → nota: süre ağırlıklı makam derecesi")
@@ -582,9 +613,11 @@ def main() -> None:
                    "kullanılıp süre toplamına bölünerek alınır; böylece ezgi "
                    "sekizliklerle de dörtlüklerle de yazılsa sayı değişmez.")
 
-        if kelime_nota is None:
-            st.error("kelime_nota.py yüklenmedi; dosya app.py ile aynı kök "
-                     "dizinde olmalı.")
+        if kelime_nota is None or musicxml is None:
+            st.error("Bu sekme için `kelime_nota.py` gerekiyor; dosya henüz "
+                     "yüklenemedi. `app.py`, `nazariye.py`, `analiz.py`, "
+                     "`musicxml.py` ile aynı kök dizinde olmalı.")
+            st.code(_SORUN.get("kelime_nota", "kelime_nota: yüklenemedi"))
         elif st.session_state.get("nota_bayt") is None:
             st.info("Önce **Nota analizi (MusicXML)** sekmesinden bir dosya "
                     "yükle.")
@@ -634,8 +667,10 @@ def main() -> None:
                     marker_color="#4c72b0",
                     text=kdf["Ortalama derece"], textposition="outside"))
                 fig1.update_layout(height=360, showlegend=False,
-                                   yaxis_title="Süre ağırlıklı ortalama derece",
-                                   title="Kelime başına ortalama dizi derecesi",
+                                   yaxis_title="Süre ağırlıklı ortalama "
+                                               "derece",
+                                   title="Kelime başına ortalama dizi "
+                                         "derecesi",
                                    margin=dict(l=10, r=10, t=50, b=10))
                 st.plotly_chart(fig1)
 
@@ -677,8 +712,7 @@ def main() -> None:
                    "bu yüzden bir denetim aracıdır, sınıflandırıcı değil.")
 
         if usul is None:
-            st.error("usul.py yüklenmedi. Dosya app.py ile aynı kök dizinde "
-                     "olmalı.")
+            st.error("Bu sekme için `usul.py` gerekiyor.")
         elif st.session_state.get("nota_bayt") is None:
             st.info("Önce **Nota analizi (MusicXML)** sekmesinden bir dosya "
                     "yükle; ölçüler ve zaman imleri burada okunacak.")

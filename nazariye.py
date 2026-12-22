@@ -39,9 +39,13 @@ MAKAMLAR: dict[str, dict] = {
     "Hicaz": {"dizi": ["Dügâh", "Segâh", "Dik Kürdi", "Neva",
                        "Hüseyni", "Acem", "Gerdaniye", "Muhayyer"],
               "dogrulandi": True},
-    "Hüseyni": {"dizi": ["Hüseyni", "Acem", "Gerdaniye", "Muhayyer",
-                         "Tiz Buselik", "Tiz Çargâh", "Tiz Neva",
-                         "Tiz Hüseyni"], "dogrulandi": True},
+    # Hüseyni'de durak Dügâh, güçlü Hüseyni'dir; donanımda Si için koma
+    # bemolü (Segâh) bulunur. Porte yazımında bu perde "Si bemol" yazılır.
+    # Dizi bu yüzden Dügâh'tan başlar. Uşşak ile perde kümesi aynıdır;
+    # ayrım güçlü perde ve seyirdedir.
+    "Hüseyni": {"dizi": ["Dügâh", "Segâh", "Çargâh", "Neva",
+                         "Hüseyni", "Acem", "Gerdaniye", "Muhayyer"],
+                "dogrulandi": True},
     "Karcığar": {"dizi": ["Dügâh", "Segâh", "Çargâh", "Neva",
                           "Hisar", "Eviç", "Gerdaniye", "Muhayyer"],
                  "dogrulandi": True},
@@ -229,6 +233,22 @@ def cesni_esles(perdeler, en_iyi: int = 12) -> list[dict]:
     return sonuc[:en_iyi]
 
 
+# Porte yazımında kullanılan adlar; Dügâh = La kabulüyle.
+YAZIM_ADLARI = ["La", "Si♭", "Si", "Do", "Do♯", "Re",
+                "Mi♭", "Mi", "Fa", "Fa♯", "Sol", "Sol♯"]
+
+
+def yazim_adi(perde: str) -> str:
+    """Perdenin porte yazımındaki adı (kuramsal ad değil)."""
+    y = koma(perde) / (OKTAV / 12)
+    return YAZIM_ADLARI[int(round(y)) % 12]
+
+
+def dizi_yazim(makam: str) -> list:
+    """Dizinin porte yazımındaki adları, pesten tize."""
+    return [yazim_adi(p) for p in dizi(makam)]
+
+
 if __name__ == "__main__":
     print("=== PERDELER ===")
     for r in perde_tablosu():
@@ -238,10 +258,11 @@ if __name__ == "__main__":
         d = v["dizi"]
         ar = [koma(b) - koma(a) for a, b in zip(d, d[1:])]
         print(f"{ad:<15} {'-'.join(map(str, ar)):<26} "
-              f"toplam {koma(d[-1]) - koma(d[0])}"
+              f"toplam {koma(d[-1]) - koma(d[0])}  "
+              f"[{' – '.join(dizi_yazim(ad))}]"
               f"{'' if v['dogrulandi'] else '  [doğrulanmadı]'}")
     print("\n=== ÇEŞNİLER ===")
     for c in CESNILER:
         print(f"{c['ad']:<20}{'-'.join(map(str, c['aralik'])):<14} "
               f"toplam {sum(c['aralik'])}")
-    print("\nDoğrulanmamış:", ", ".join(dogrulanmamis_makamlar()))
+    print("\nDoğrulanmamış:", ", ".join(dogrulanmamamis_makamlar()))
